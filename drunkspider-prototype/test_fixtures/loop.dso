@@ -1,0 +1,9 @@
+[☕ = 10]
+
+                        ┌────────────────────────────────────────────────────────────┐
+                        ↓                                                            │
+[start]→[web count = 0]→[while (count < 3)]─[true]→[chirp(count)]→[count = count + 1]┘
+                        │
+                        [false]
+                        ↓
+                        [end]

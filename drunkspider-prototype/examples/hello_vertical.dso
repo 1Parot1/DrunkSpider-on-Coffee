@@ -1,0 +1,7 @@
+[☕ = 10]
+
+[start]
+↓
+[chirp("Hello, World!")]
+↓
+[end]

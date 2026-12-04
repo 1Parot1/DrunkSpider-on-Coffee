@@ -1,0 +1,9 @@
+[☕ = 0]
+
+// 在庫があれば販売、なければ売り切れ。ifは☕を飲まないよ。
+// stockを0に変えるとfalseの道へ進むよ。
+[start]→[web stock = 1]→[if (stock > 0)]─[true]→[chirp("販売できるよ！")]→[end]
+                        │
+                        [false]
+                        ↓
+                        [chirp("売り切れ！")]→[end]

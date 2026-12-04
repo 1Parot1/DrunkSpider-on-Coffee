@@ -1,0 +1,7 @@
+[☕ = 10]
+
+// Only this path runs.
+[start]→[chirp("On the path!")]→[end]
+
+  // These boxes are unreachable; this comment is not a path.
+[chirp("Nobody visits me!")]→[end]

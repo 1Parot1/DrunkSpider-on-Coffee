@@ -1,0 +1,20 @@
+[☕ = 3]
+
+// 🕷️飼育入門：道を歩いて、3回鳴いて、おうちへ帰ろう。
+// start → webでcountを0にする → whileでcount < 3を調べる。
+// trueなら本体へ入る直前に☕を1杯飲み、countを鳴いて1増やす。
+// 上の道は戻り道。コメントをこの道の途中に挟むと接続が切れるよ。
+                        ┌────────────────────────────────────────────────────────────┐
+                        ↓                                                            │
+[start]→[web count = 0]→[while (count < 3)]─[true]→[chirp(count)]→[count = count + 1]┘
+                        │
+                        [false]
+                        ↓
+                        [chirp("おしごと完了！")]
+                        ↓
+                        [end]
+
+// countが3ならfalseへ。☕が0でも、もう本体に入らないので正常終了！
+// 観察：python3 drunkspider.py run examples/spider_care.dso --spidercam-step
+// Enterで一箱ずつ、qとEnterで中断。残量と変数は各箱の実行直前の値だよ。
+// 実験：先頭を[☕ = 2]にすると0・1の後に☕切れ。完了の挨拶は出ないよ。

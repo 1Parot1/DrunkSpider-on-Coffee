@@ -1,0 +1,5 @@
+[☕ = 10]
+
+[start]→[chirp("On the path!")]→[end]
+
+[chirp("Nobody visits me!")]→[end]
