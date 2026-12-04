@@ -36,5 +36,5 @@ python3 drunkspider.py run test_fixtures/cafe.dso
 - [全体仕様メモ](DrunkSpider-on-Coffee-仕様書.md)（将来構想を含みます）
 - [MIT License](LICENSE) — Copyright (c) 2026 Parot@A.
 
-このフォルダーはGitHubに置く前の手元の準備コピーです。
-GitHubへのアップロードや公開はまだ行っていません。
+GitHubリポジトリは公開済みです。リポジトリの公開と、正式リリースの
+確定は別です。作者以外による試用や正式な配布物の確認は今後の課題です。
