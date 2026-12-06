@@ -1,0 +1,16 @@
+{
+  "id": "curriculum-hello_left-run",
+  "command": [
+    "run"
+  ],
+  "source": "../materials/hello_left.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "stdout.txt",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

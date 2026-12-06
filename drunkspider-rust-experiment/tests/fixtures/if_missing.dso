@@ -1,0 +1,6 @@
+[☕ = 0]
+[start]→[chirp("before")]→[if (missing > 0)]─[true]→[end]
+                          │
+                          [false]
+                          ↓
+                          [end]

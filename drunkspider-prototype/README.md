@@ -33,8 +33,8 @@ UTF-8のソースと、日本語・罫線・絵文字を表示できるターミ
 ```sh
 cd drunkspider-prototype
 python3 drunkspider.py --help
-python3 drunkspider.py check test_fixtures/cafe.dso --strict-unreachable
-python3 drunkspider.py run test_fixtures/cafe.dso
+python3 drunkspider.py check ../compat-tests/materials/cafe.dso --strict-unreachable
+python3 drunkspider.py run ../compat-tests/materials/cafe.dso
 ```
 
 WindowsでPython Launcherを使う場合、上の `python3` を `py -3.13` に
@@ -42,7 +42,8 @@ WindowsでPython Launcherを使う場合、上の `python3` を `py -3.13` に
 `py -3.13 --version` で使用するバージョンを確認してください。
 
 固定データでの期待出力は `300`・`600`・`900`・`目標達成！閉店します` の4行です。
-`check` は問題がなければ無表示です。`test_fixtures/` は変更せず、
+`check` は問題がなければ無表示です。固定教材は `../compat-tests/materials/` に
+集約しています。これらのファイルは変更せず、
 自分で遊ぶときは `examples/cafe.dso` を編集して `run` してください。
 配布時にはこのフォルダー全体が必要です。全体仕様メモへのリンクも含めて
 共有する場合は、一つ上の階層の仕様書も添えてください。
@@ -72,8 +73,11 @@ ZIPを展開すると `drunkspider-v0.1-preview/` の中に仕様書と
 ZIPには実行器・README・LICENSE・テスト・固定データ・初期教材・仕様書を
 入れます。新しい試用用ZIPにはトップREADMEと試用案内も含めます。
 仮想環境・キャッシュ・ログ・編集途中の教材・ZIP自身は入れません。
-`examples/` の初期教材は `test_fixtures/` から用意するので、作業中の
+`examples/` の初期教材は `../compat-tests/materials/` を基準に用意するので、作業中の
 `examples/` を上書きしません。飼育入門は初期☕3杯で同梱します。
+PythonテストとRustテストが読む共通教材は `compat-tests/materials/` に一元化しています。
+ZIP内でもトップ階層に `compat-tests/materials/` を配置し、`drunkspider-prototype/`
+との相対位置を保ってください。
 
 故意に失敗する教材は `broken_path.dso`（点検時2）、
 `missing_variable.dso` と `typo_variable.dso`（実行時1）です。
@@ -81,6 +85,42 @@ ZIPには実行器・README・LICENSE・テスト・固定データ・初期教�
 `--strict-unreachable` では2になります。それ以外の初期教材は通常実行で成功します。
 
 ## v0.1で固定する範囲
+
+この表はCLI v0.1準備版の対応範囲を示します。v0.2では言語機能を追加せず、この表の範囲を公開候補版のテストとともにPython版・Rust版の共通互換範囲として固定します。この表にない機能や、[全体仕様メモ](../DrunkSpider-on-Coffee-仕様書.md)にある将来構想はv0.2の互換対象ではありません。
+
+v0.2の互換テストでは終了コード・標準出力・実行結果に加え、SpiderCam自動観察・一歩送りのフレームと案内も両実装で一致させます。標準エラー上の診断文は、事前に再現条件を文書化した文言・整形の差に限り許容します。エラー種別と診断対象のソース位置は一致させます。
+
+互換性はCLIを外部から実行した観測結果で判定します。Python版の内部関数単位のテストをRust版へ一対一で移す必要はありませんが、各実装の単体テストはそれぞれ維持します。共通ケースの正本はリポジトリ直下の `compat-tests/` に置き、両版から同じ入力データとケース定義を参照します。既存のPython・Rust fixtureのうち両版で使うケースは `compat-tests/` に集約し、実装側に重複コピーを残しません。実装固有の単体テストだけに使うfixtureは各実装側に残します。初回移行ではv0.2の固定範囲とその境界・異常系を対象とし、範囲外の既存比較ケースは各実装側の実験テストとして残してv0.2の互換判定を阻害しません。ケース定義はJSONとし、ソース、指定する標準入力、期待出力などのデータはケース定義からの相対パスで参照する個別ファイルに分けます。各ケース定義にはCLI引数、標準入力の扱い（EOFまたは入力データファイル）、期待終了コードも記録し、同じ条件で両版を実行します。主要ケースには両版の比較と独立した期待結果も固定します。標準出力とSpiderCam表示は期待ファイルと改行を含めてバイト単位で照合します。診断は文言差を許容するため、全文の期待ファイルではなくエラー種別と診断位置を検証します。最低限、基本正常系、分岐の両経路、☕消費境界、代表的な構文・接続エラー、未定義変数などの実行時エラー、到達不能検査、SpiderCamの正常完了と `q`・EOF・SIGINTによる中断を対象とし、SIGINTは待機中に送って終了コード130・非正常終了を確認します。その他は固定入力による両版の差分比較で網羅します。各ケースには有限の既定タイムアウトを設け、重いケースだけ個別に長くできます。超過はテスト失敗として記録して残ったプロセスを終了します。これはテスト用の上限であり、CLIの実行時間制限ではありません。診断位置は行番号と1始まりのコードポイント位置で比較します。
+
+v0.2の共通互換ケースはPython標準ライブラリのみを使うランナーがJSON定義を読み、Python CLIとRust CLIを実行・比較します。既存のRust `parity.rs` は共通コーパスへ移行しない範囲外ケースの実験比較用に残し、v0.2の互換判定には含めません。
+
+ケース定義JSONは1ケースにつき1ファイルとし、`compat-tests/<case-name>/case.json` として置きます。ケース固有の標準入力・期待値などは同じケースフォルダー内に置き、JSONからの相対パスで参照します。固定教材の共通ソースは `compat-tests/materials/` に一元化し、ケースJSONから `../materials/<file>` として参照します。ランナーはすべての参照先が `compat-tests/` の外へ出ないことを検証します。
+
+`compat-tests/run.py` はPython標準ライブラリだけを使い、Rust CLIをビルドしてから各ケースをPython版・Rust版の両方で実行します。終了コード・標準出力・SpiderCam自動観察と一歩送りは期待データとバイト単位で照合し、診断は分類・行・列を比較します。ケースごとのタイムアウト既定値は5秒です。固定教材15本それぞれに通常点検と実行のケースを設け、教材ファイルの追加・削除時に対応ケースの不足も検出します。CLIヘルプと不正呼び出し、接続エラー、到達不能警告と厳格検査、☕消費境界と☕切れ、実行時エラー、SpiderCamの正常完了・`q`・EOF・SIGINT中断も共通ケースに収録しています。SIGINTケースは待機案内が表示された状態で割り込み、OSの終了コード表現をシェル慣例の `128 + signal` に正規化して130を確認し、`finished` が出ないことを検証します。
+
+リポジトリのトップディレクトリから、Rust単体テストと共通互換テストを続けて実行します。どちらかが失敗した場合、後続のテストを成功扱いにはしません。
+
+```sh
+cargo test --locked --manifest-path drunkspider-rust-experiment/Cargo.toml && python3 compat-tests/run.py
+```
+
+CLIの互換テストには `--help` と不正なコマンド・引数も含めます。ヘルプは公開コマンド・フラグと説明内容を一致させますが、実行ファイル名や表示整形は一致を要求しません。不正呼び出しは終了コード・エラー分類を一致させ、診断文の差は他の診断と同じ規則で扱います。
+
+各ケースの作業ディレクトリを固定し、両版へ同じ相対パスを渡します。ファイル解決と診断に含まれるファイル名を同じ条件で比較できます。
+
+診断には警告も含めます。両版でエラー／警告の別・具体的な分類と対象ソース位置を一致させ、文言・整形の差だけを事前に記録して許容します。
+
+候補版の互換判定はLinux x86_64・GNU/glibc上で行い、ディストリビューション、glibc、CPython、Rust、Cargoの正確な版を記録します。Python版との比較には固定したCPython版を使います。他のPython版は個別に検証して明記しない限り、互換テスト済みとは扱いません。
+
+比較時はUTF-8環境を明示し、Python CLIに `PYTHONIOENCODING=utf-8` を設定します。端末表示やテキストモードの改行変換を介さず、標準出力とSpiderCam表示のバイト列を期待ファイル・相手側の出力と直接比較します。ロケールと文字コード関連の設定も候補版に記録します。
+
+基準の優先順位は、READMEで明示した対応範囲と公開動作、共通ケースの固定期待値、これらに定めのない範囲での候補版Python CLIの挙動です。Python版がREADMEや固定期待値と食い違う場合、その挙動をRust版へそのまま移しません。候補版を固定する前にPython版を修正して両版を再検証するか、仕様と期待値を明示的に見直します。
+
+公開前にはRust単体テストとPython/Rust共通互換テストを一括実行する必須コマンドをREADMEに記載します。source.tar.gzの展開先でも実行し、テスト失敗や必要環境の不足を成功扱いでスキップしません。
+
+そのためsource.tar.gzには比較対象となるPython CLI v0.1の参照実装と必要なテスト資産を同梱します。PythonはRustバイナリの実行時依存ではなく、ソース配布物の互換検証にだけ使います。
+
+source.tar.gzには全体仕様メモも含め、トップレベルREADMEから参照できる状態にします。将来構想がv0.2の実装範囲ではないことを示す説明も同梱版に含めます。
 
 | 項目 | 今回の範囲 |
 |---|---|
@@ -111,6 +151,12 @@ python3 drunkspider.py check examples/cafe.dso --strict-unreachable
 ```
 
 `chirp`だけが標準出力を使い、診断・警告・SpiderCamは標準エラーを使います。
+計算で大きくなった整数は、Pythonの整数文字列変換の桁数制限を変更せずに
+`chirp` とSpiderCamで表示します。整数リテラルの34桁制限は変わりません。
+出力先の文字コードで表せない文字など、`chirp` の出力に失敗した場合は
+実行時エラーを通知します。失敗前の出力や、書きかけの出力は残ることがあります。
+文字を正しく出力するには、出力先がその文字に対応する必要があります。
+例えばCLIでは、必要に応じて `PYTHONIOENCODING=utf-8` を設定できます。
 一歩送りはEnterで進行、`q`とEnter・EOF・Ctrl+Cで中断します。
 SpiderCamは変数の値とソースを表示するので、ログ共有時は秘密情報に注意してください。
 
@@ -149,7 +195,7 @@ Windows ARMでの作者による確認は上の表のとおりです。未確認
 正式公開物の確定時にも再確認が必要です。
 
 GitHub用コピーでは、2026-12-03に `examples/` の15教材がそれぞれ
-`test_fixtures/` と一致することを確認しました。15教材の通常実行の終了コードと、
+当時の固定教材と一致することを確認しました。15教材の通常実行の終了コードと、
 点検の終了コード、警告が出る2教材の点検・実行それぞれでの厳格設定による拒否も
 確認しています。これは各教材の全出力や
 公開物全体を改めて検証したこと、作者以外による試用、共有内容の最終確認を
@@ -168,9 +214,14 @@ GitHub用コピーでは、2026-12-03に `examples/` の15教材がそれぞれ
 
 同日の再確認でも131件のテストが成功し、3つのMarkdown文書にある相対リンク31件に
 欠落がないことを確認しました。編集用 `examples/` の15個の `.dso` は
-対応する `test_fixtures/` と内容が一致しています。仕様メモの後半にある位置付き診断、
+当時の固定fixtureと内容が一致しています。現在は共通固定データを
+`../compat-tests/materials/` に集約しています。仕様メモの後半にある位置付き診断、
 接続本数、分岐・ループの代表例も現行CLIで照合しました。これは仕様メモ全体の
 確認完了や共有内容の最終確認を意味しません。
+
+2026-12-06には、現在のGitHub用作業コピーで `python -m unittest -q test_drunkspider`
+を実行し、133件のテスト成功を確認しました。この追試は現在の作業コピーに対するもので、
+以前の準備版ZIPやWindows環境での再検証を意味しません。
 
 追加のCLI再確認では、固定fixture15個すべての `check`・`run` と、
 それぞれの `--strict-unreachable` 付き実行を確認しました。故意に失敗する
@@ -216,8 +267,8 @@ GitHub用コピーでは、2026-12-03に `examples/` の15教材がそれぞれ
 1. `python3 -m unittest -q test_drunkspider` が成功すること。
 2. 固定データのカフェを `check --strict-unreachable` と `run` で確認すること。
 3. 同じ固定データを `--spidercam-step` でEnter18回進め、終了すること。
-4. `test_fixtures/broken_path.dso` は `check` で終了コード2、
-   `test_fixtures/missing_variable.dso` は `run` で1になること。
+4. `../compat-tests/materials/broken_path.dso` は `check` で終了コード2、
+`../compat-tests/materials/missing_variable.dso` は `run` で1になること。
 5. 編集用のコピーで修理・分岐変更を試し、固定データは変更しないこと。
 
 ## v0.1正式リリースの案と残課題
@@ -285,7 +336,7 @@ Linuxで確認しましたが、既存ZIPの再検証ではありません。
 4. `examples/cafe.dso` を別名で保存し、`count < 3` を `count < 2`
    に変更して実行します。`300`・`600` の後に
    `目標未達。おつかれさま！` が表示されるか確認します。
-   `test_fixtures/` は変更しないでください。
+   `../compat-tests/materials/` は変更しないでください。
 5. わざと壊れている `examples/broken_path.dso` を別名で保存し、
    コピーを `check` します。たとえば `examples/my_broken_path.dso` に保存した
    場合は、次のコマンドを使います。
@@ -625,7 +676,7 @@ Run the focused tests:
 python3 -m unittest -v test_drunkspider
 ```
 
-回帰テストは `examples/` ではなく、固定データ `test_fixtures/` を読みます。
+回帰テストは `examples/` ではなく、共通固定データ `../compat-tests/materials/` を読みます。
 練習用サンプルは自由に書き換えてかまいません。テストがサンプルを元に戻したり、
 テスト開始時にその内容をコピーしたりすることはありません。
 飼育入門のテスト用データは初期☕3杯で固定し、2杯・0杯などの実験は
@@ -941,6 +992,8 @@ safe reachability warnings via `CompileError.warnings`. Each is a `Diagnostic`
 with `severity="warning"`; callers decide how to display or enforce them.
 For undefined-variable and caffeine-exhaustion failures, `RuntimeError_.diagnostic` provides the
 located `Diagnostic`; it is `None` for runtime errors not yet using this format.
+If `chirp` output fails due to an I/O or encoding error, `execute` raises `RuntimeError_`
+with the original exception as its cause; earlier or partially written output may remain.
 
 ## Remaining limitations
 

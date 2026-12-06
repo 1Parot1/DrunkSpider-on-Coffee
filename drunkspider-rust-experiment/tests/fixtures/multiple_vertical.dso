@@ -1,0 +1,13 @@
+[☕ = 0]
+
+[start]
+↓
+[chirp("first")]
+↓
+[chirp("↓[end]")]
+↓
+[chirp("")]
+↓
+[chirp("last")]
+↓
+[end]

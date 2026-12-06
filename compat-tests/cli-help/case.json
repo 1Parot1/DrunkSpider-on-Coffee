@@ -1,0 +1,27 @@
+{
+  "id": "cli-help",
+  "command": ["--help"],
+  "source": null,
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": {
+      "mode": "contains",
+      "items": [
+        "run",
+        "check",
+        "--spidercam",
+        "--spidercam-step",
+        "--strict-unreachable",
+        "show this help",
+        "show live box states",
+        "show box states and wait for Enter",
+        "unreachable"
+      ]
+    },
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

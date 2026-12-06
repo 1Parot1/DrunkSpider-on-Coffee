@@ -1,0 +1,19 @@
+[☕ = 0]
+
+[start]
+│
+│
+↓
+[web count = 2]
+│
+↓
+[count = count + 40]
+↓
+[chirp(count)]
+│
+│
+↓
+[chirp("線 │")]
+│
+↓
+[end]

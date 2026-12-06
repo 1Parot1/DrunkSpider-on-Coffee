@@ -1,0 +1,4 @@
+[☕ = 0]
+[start]→[chirp("before")]
+        ↓
+        [chirp("\q")]→[end]

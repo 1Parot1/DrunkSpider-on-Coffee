@@ -1,0 +1,16 @@
+{
+  "id": "curriculum-branch-run",
+  "command": [
+    "run"
+  ],
+  "source": "../materials/branch.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "stdout.txt",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

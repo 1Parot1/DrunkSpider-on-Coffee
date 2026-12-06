@@ -1,0 +1,16 @@
+{
+  "id": "curriculum-cafe-check",
+  "command": [
+    "check"
+  ],
+  "source": "../materials/cafe.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": null,
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

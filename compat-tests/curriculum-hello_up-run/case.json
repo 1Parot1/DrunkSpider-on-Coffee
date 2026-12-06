@@ -1,0 +1,16 @@
+{
+  "id": "curriculum-hello_up-run",
+  "command": [
+    "run"
+  ],
+  "source": "../materials/hello_up.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "stdout.txt",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+[☕ = 0]
+[start]→[web stock = 0]→[if (stock > 0)]─[true]→[chirp("available")]→[end]
+                        │
+                        [false]
+                        ↓
+                        [chirp("sold out")]→[end]

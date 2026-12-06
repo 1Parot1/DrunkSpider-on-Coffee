@@ -1,0 +1,17 @@
+[SpiderCam step=1 before line=2 offset=1 caffeine=0]
+variables: {}
+   1 | [☕ = 0]
+   2 | >>[start]<<→[chirp("Stepping!")]→[end]
+   3 | 
+
+[SpiderCam step=2 before line=2 offset=9 caffeine=0]
+variables: {}
+   1 | [☕ = 0]
+   2 | [start]→>>[chirp("Stepping!")]<<→[end]
+   3 | 
+
+[SpiderCam step=3 finished line=2 offset=30 caffeine=0]
+variables: {}
+   1 | [☕ = 0]
+   2 | [start]→[chirp("Stepping!")]→>>[end]<<
+   3 | 

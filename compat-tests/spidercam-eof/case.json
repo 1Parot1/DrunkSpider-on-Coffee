@@ -1,0 +1,15 @@
+{
+  "id": "spidercam-eof",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--spidercam-step"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 130,
+    "stdout": null,
+    "stderr": {
+      "mode": "exact",
+      "file": "stderr.txt"
+    }
+  }
+}

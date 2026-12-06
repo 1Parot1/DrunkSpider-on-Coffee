@@ -1,0 +1,7 @@
+[☕ = 0]
+
+[start]→[web n = 40]
+        ↓
+        [n = n + 2]→[chirp(n)]
+                    ↓
+                    [chirp("ok")]→[end]

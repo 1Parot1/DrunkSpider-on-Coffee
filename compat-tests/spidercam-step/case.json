@@ -1,0 +1,15 @@
+{
+  "id": "spidercam-step",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--spidercam-step"],
+  "stdin": "stdin.txt",
+  "expected": {
+    "exit_code": 0,
+    "stdout": "stdout.txt",
+    "stderr": {
+      "mode": "exact",
+      "file": "stderr.txt"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "id": "curriculum-hello_vertical-check",
+  "command": [
+    "check"
+  ],
+  "source": "../materials/hello_vertical.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": null,
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

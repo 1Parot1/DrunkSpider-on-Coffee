@@ -1,0 +1,14 @@
+{
+  "id": "branch-true",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "stdout.txt",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

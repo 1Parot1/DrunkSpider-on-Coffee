@@ -1,0 +1,13 @@
+[☕ = 0]
+
+[start]
+↓
+[web a = 42]
+↓
+[web b = a]
+↓
+[chirp(b)]
+↓
+[chirp(007)]
+↓
+[end]

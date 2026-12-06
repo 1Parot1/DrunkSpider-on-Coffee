@@ -242,7 +242,8 @@ def parse_map(lines: list[tuple[int, str]]) -> ExecutionMap:
         if row in uncertain and column >= uncertain[row]:
             raise error(
                 position, "Unicode cell alignment is not supported at this position",
-                "Place this connection before non-ASCII box contents, or use ASCII contents.",
+                "Place this connection before non-ASCII box contents, or use ASCII contents. "
+                r"In string literals, use Unicode escapes such as \u{1F577}.",
             )
 
     def box_at(position: tuple[int, int]) -> int | None:
@@ -551,7 +552,9 @@ def show_spidercam(
     status = "finished" if execution_map.instructions[current].kind == "end" else "before"
     frame = [
         f"[SpiderCam step={step} {status} line={row} offset={column} caffeine={caffeine}]",
-        "variables: {" + ", ".join(f"{name}={variables[name]}" for name in sorted(variables)) + "}",
+        "variables: {" + ", ".join(
+            f"{name}={Decimal(variables[name]):f}" for name in sorted(variables)
+        ) + "}",
     ]
     for number, line in enumerate(program.source_lines, 1):
         if number == row:
@@ -661,12 +664,12 @@ def execute(
         elif instruction.kind in ("chirp", "chirp_string"):
             try:
                 value = (
-                    value_of(instruction.value)
+                    format(Decimal(value_of(instruction.value)), "f")
                     if instruction.kind == "chirp"
                     else instruction.value
                 )
                 print(value, file=output, flush=True)
-            except OSError as error:
+            except (OSError, UnicodeError) as error:
                 raise RuntimeError_(
                     f"output failed; some output may already have been written: {error}"
                 ) from error

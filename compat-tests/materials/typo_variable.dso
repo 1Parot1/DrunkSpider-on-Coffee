@@ -1,0 +1,5 @@
+[☕ = 10]
+
+// 変数名の修理練習：countを用意したのに、coutnと読んでいるよ。
+// 5行目のchirpの引数をcountに直してみよう。
+[start]→[web count = 0]→[chirp(coutn)]→[end]

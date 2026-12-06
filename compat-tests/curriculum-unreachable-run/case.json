@@ -1,0 +1,30 @@
+{
+  "id": "curriculum-unreachable-run",
+  "command": [
+    "run"
+  ],
+  "source": "../materials/unreachable.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "stdout.txt",
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "warning",
+          "kind": "unreachable-box",
+          "line": 5,
+          "column": 1
+        },
+        {
+          "severity": "warning",
+          "kind": "unreachable-box",
+          "line": 5,
+          "column": 30
+        }
+      ]
+    }
+  }
+}

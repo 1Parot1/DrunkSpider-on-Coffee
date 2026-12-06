@@ -1,0 +1,20 @@
+{
+  "id": "cli-unknown-option",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--unknown"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "cli-unrecognized-option"
+        }
+      ]
+    }
+  }
+}

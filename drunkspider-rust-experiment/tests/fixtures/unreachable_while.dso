@@ -1,0 +1,7 @@
+[☕ = 0]
+[start]→[end]
+[while (true)]─[true]→[end]
+│
+[false]
+↓
+[end]

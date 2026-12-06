@@ -1,0 +1,17 @@
+{
+  "id": "spidercam-sigint",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--spidercam-step"],
+  "stdin": null,
+  "interrupt_on_stderr": "[SpiderCam] Enter: next box; q: stop\n",
+  "expected": {
+    "exit_code": 130,
+    "stdout": null,
+    "stderr": {
+      "mode": "prefix",
+      "file": "first-frame.stderr",
+      "not_contains": ["finished"]
+    }
+  }
+}

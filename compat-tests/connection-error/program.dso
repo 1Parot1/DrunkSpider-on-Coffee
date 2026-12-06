@@ -1,0 +1,9 @@
+[☕ = 10]
+
+// Intentional broken path for the shared compatibility corpus.
+[start] ─┐
+         │
+         ↓
+         [chirp("connected")] 
+         ↓
+         [end]

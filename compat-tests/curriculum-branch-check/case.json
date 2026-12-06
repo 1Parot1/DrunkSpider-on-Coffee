@@ -1,0 +1,16 @@
+{
+  "id": "curriculum-branch-check",
+  "command": [
+    "check"
+  ],
+  "source": "../materials/branch.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": null,
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

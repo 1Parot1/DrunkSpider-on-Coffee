@@ -1,0 +1,8 @@
+[☕ = 0]
+                        ┌────────────────────────────────────────────────────────────┐
+                        ↓                                                            │
+[start]→[web count = 0]→[while (count < 0)]─[true]→[chirp(count)]→[count = count + 1]┘
+                        │
+                        [false]
+                        ↓
+                        [end]

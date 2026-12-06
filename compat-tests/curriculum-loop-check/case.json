@@ -1,0 +1,16 @@
+{
+  "id": "curriculum-loop-check",
+  "command": [
+    "check"
+  ],
+  "source": "../materials/loop.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": null,
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

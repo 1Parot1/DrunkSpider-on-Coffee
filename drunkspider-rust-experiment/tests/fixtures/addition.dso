@@ -1,0 +1,3 @@
+[☕ = 0]
+
+[start] → [web a = 9999999999999999999999999999999999] → [a = a + 1] → [chirp(a)] → [web b = a + 5] → [chirp(b)] → [b = a + 6] → [chirp(b)] → [b = b + 5] → [chirp(b)] → [b = b + 5] → [chirp(b)] → [web n = 2 + 3] → [n = n + n] → [chirp(n)] → [end]

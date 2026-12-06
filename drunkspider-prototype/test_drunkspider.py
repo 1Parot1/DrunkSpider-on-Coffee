@@ -1,4 +1,5 @@
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from drunkspider import (
 
 ROOT = Path(__file__).parent
 CLI = ROOT / "drunkspider.py"
-FIXTURES = ROOT / "test_fixtures"
+FIXTURES = ROOT.parent / "compat-tests" / "materials"
 EXAMPLE = FIXTURES / "straight.dso"
 HELLO = FIXTURES / "hello.dso"
 HELLO_VERTICAL = FIXTURES / "hello_vertical.dso"
@@ -26,6 +27,36 @@ BROKEN_PATH = FIXTURES / "broken_path.dso"
 
 
 class PrototypeTests(unittest.TestCase):
+    def test_python_api_renders_large_integers_without_changing_digit_limit(self):
+        prefix = "[start]→[web n = 1]→[web i = 0]→"
+        row = prefix + (
+            "[while (i < 1064)]─[true]→[n = n + n]→[n = n + n]→[i = i + 1]┘"
+        )
+        pad = " " * len(prefix)
+        width = len(row) - len(prefix) - 2
+        source = (
+            f"[☕ = 1064]\n{pad}┌{'─' * width}┐\n{pad}↓{' ' * width}│\n"
+            f"{row}\n{pad}│\n{pad}[false]\n{pad}↓\n{pad}[chirp(n)]→[end]\n"
+        )
+        script = """
+import io
+import sys
+from drunkspider import compile_source, execute
+sys.set_int_max_str_digits(640)
+output, observation = io.StringIO(), io.StringIO()
+remaining = execute(compile_source(sys.stdin.read()), output, observation=observation)
+value = output.getvalue().strip()
+assert remaining == 0
+assert len(value) == 641 and value.isascii() and value.isdigit()
+assert "n=" + value in observation.getvalue()
+assert sys.get_int_max_str_digits() == 640
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            input=source, cwd=ROOT, capture_output=True, text=True, check=False, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_cafe_sales_targets_and_caffeine_boundaries(self):
         source = (FIXTURES / "cafe.dso").read_text(encoding="utf-8")
         for orders, cups, expected, remaining in (
@@ -1249,6 +1280,67 @@ class PrototypeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError_, "SpiderCam output failed"):
                 execute(compile_source(source), io.StringIO(), observation=observation)
 
+    def test_chirp_encoding_failure_preserves_prior_output_and_reports_error(self):
+        source = (
+            '[☕ = 0]\n[start]→[chirp("before")]→'
+            '[chirp("\\u{1F577}")]→[chirp("after")]→[end]'
+        )
+        program = compile_source(source)
+        for stepping in (False, True):
+            with self.subTest(stepping=stepping):
+                binary = io.BytesIO()
+                observation = io.StringIO()
+                with io.TextIOWrapper(binary, encoding="ascii", errors="strict") as output:
+                    with self.assertRaisesRegex(
+                        RuntimeError_, "output failed; some output may already have been written"
+                    ) as caught:
+                        execute(
+                            program, output, observation=observation,
+                            step_input=io.StringIO("\n" * 10) if stepping else None,
+                        )
+                    self.assertIsInstance(caught.exception.__cause__, UnicodeEncodeError)
+                    self.assertEqual(binary.getvalue(), b"before\n")
+                    self.assertIn('>>[chirp("\\u{1F577}")]<<', observation.getvalue())
+                    self.assertNotIn("finished", observation.getvalue())
+
+        binary = io.BytesIO()
+        with io.TextIOWrapper(binary, encoding="ascii", errors="strict") as output:
+            with self.assertRaisesRegex(ExecutionInterrupted, "interrupted by user"):
+                execute(
+                    program, output, observation=io.StringIO(),
+                    step_input=io.StringIO("\n\nq\n"),
+                )
+            self.assertEqual(binary.getvalue(), b"before\n")
+
+        class BrokenOutput(io.StringIO):
+            def write(self, text):
+                raise OSError("output unavailable")
+
+        with self.assertRaisesRegex(RuntimeError_, "output failed") as caught:
+            execute(program, BrokenOutput())
+        self.assertIsInstance(caught.exception.__cause__, OSError)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "encoding.dso"
+            path.write_text(source, encoding="utf-8")
+            for encoding, expected_code, expected_stdout in (
+                ("ascii:strict", 1, b"before\n"),
+                ("utf-8:strict", 0, "before\n🕷\nafter\n".encode()),
+            ):
+                with self.subTest(encoding=encoding):
+                    result = subprocess.run(
+                        [sys.executable, str(CLI), "run", str(path)],
+                        env={**os.environ, "PYTHONIOENCODING": encoding},
+                        capture_output=True, check=False, timeout=5,
+                    )
+                    self.assertEqual(result.returncode, expected_code, result.stderr)
+                    self.assertEqual(result.stdout, expected_stdout)
+                    if expected_code:
+                        self.assertIn(b"output failed; some output may already have been written", result.stderr)
+                        self.assertNotIn(b"Traceback", result.stderr)
+                    else:
+                        self.assertEqual(result.stderr, b"")
+
     def test_loop_example_and_caffeine_boundaries(self):
         source = LOOP.read_text(encoding="utf-8")
         for caffeine, initial, expected, remaining in (
@@ -1621,8 +1713,12 @@ class PrototypeTests(unittest.TestCase):
 
     def test_curved_unicode_columns_are_not_guessed(self):
         source = '[☕ = 10]\n[start]→[chirp("漢")]─┐\n                   ↓\n                   [end]'
-        with self.assertRaisesRegex(CompileError, "Unicode cell alignment"):
+        with self.assertRaisesRegex(CompileError, "Unicode cell alignment") as caught:
             compile_source(source)
+        self.assertIn(
+            r"In string literals, use Unicode escapes such as \u{1F577}.",
+            caught.exception.diagnostics[0].hint,
+        )
 
     def test_graph_rejects_merges_branches_and_disconnected_cycles(self):
         cases = (

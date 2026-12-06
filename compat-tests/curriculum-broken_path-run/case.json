@@ -1,0 +1,24 @@
+{
+  "id": "curriculum-broken_path-run",
+  "command": [
+    "run"
+  ],
+  "source": "../materials/broken_path.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "broken-path",
+          "line": 7,
+          "column": 10
+        }
+      ]
+    }
+  }
+}

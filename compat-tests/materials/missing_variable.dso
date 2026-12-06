@@ -1,0 +1,5 @@
+[☕ = 10]
+
+// 変数の修理練習：countに値を入れる前に読んでいるよ。
+// 次の行を [start]→[web count = 0]→[chirp(count)]→[end] に直してみよう。
+[start]→[chirp(count)]→[end]

@@ -1,0 +1,6 @@
+[☕ = 0]
+[start]→[chirp("before")]──┐
+                          │
+                           
+                          ↓
+                          [end]

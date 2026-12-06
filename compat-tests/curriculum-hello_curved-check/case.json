@@ -1,0 +1,16 @@
+{
+  "id": "curriculum-hello_curved-check",
+  "command": [
+    "check"
+  ],
+  "source": "../materials/hello_curved.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": null,
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}
