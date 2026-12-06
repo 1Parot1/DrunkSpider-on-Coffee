@@ -2,8 +2,7 @@
 
 箱と道で処理を描き、クモがたどって実行する実験的な言語です。
 公開ブランチのPython CLIは **v0.1準備版**で、正式リリースではありません。
-このローカル準備コピーではRust CLIも実験中です。Cargoパッケージ版は0.2.0ですが、
-タグ付き配布物の検証と正式公開はまだ完了していません。
+Rust CLI v0.2.0はPython版とは別実装の公開版です。
 
 Pythonの標準ライブラリで動きます。現時点での確認環境や制限、
 Windowsでの起動方法は[実装README](drunkspider-prototype/README.md)をご覧ください。
@@ -34,8 +33,8 @@ python3 drunkspider.py run ../compat-tests/materials/cafe.dso
 プログラムを安全に実行するためのサンドボックスではありません。
 
 - [導入・使い方・制約・試用手順](drunkspider-prototype/README.md)
-- [Rust実行器の実験](drunkspider-rust-experiment/README.md)（Cargoパッケージ版0.2.0、正式公開前、Python版とは別）
-- [変更履歴](CHANGELOG.md)（v0.2.0は未公開ドラフト）
+- [Rust実行器の実験](drunkspider-rust-experiment/README.md)（Cargoパッケージ版0.2.0、Python版とは別）
+- [変更履歴](CHANGELOG.md)
 - [試用のお願い・返信ひな形](試用のお願い.md)（新しい試用用ZIPに同梱。以前のZIPには含まれません）
 
 ## v0.2配布物の作成と検証
@@ -60,9 +59,9 @@ Python実装・Rustのテスト、共通互換テストを実行します。
 実行権限と `--help` の起動も確認します。ソースアーカイブ内の必須ファイルとMarkdownの
 ローカルリンク先も検査します。必要環境の不足や
 いずれかの失敗を成功扱いにしません。Pythonはソース配布物の互換テスト用で、Rustバイナリの
-実行時依存ではありません。公開前に、検証済みタグ・コミット、対象環境とglibc試験の範囲、
-最低glibcバージョンを保証しない旨、既知の差を記した日本語リリースノートを別途確認してください。
-[v0.2.0リリースノートのドラフト](RELEASE_NOTES_v0.2.0.md)には、未確定項目と現在の検証状況を記録しています。
+実行時依存ではありません。検証済みタグ・コミット、対象環境とglibc試験の範囲、
+最低glibcバージョンを保証しない旨、既知の差は日本語リリースノートに記録しています。
+[v0.2.0リリースノート](RELEASE_NOTES_v0.2.0.md)には、検証済み環境、既知の差、対象範囲を記録しています。
 - [全体仕様メモ](DrunkSpider-on-Coffee-仕様書.md)（将来構想を含みます）
 - [MIT License](LICENSE) — Copyright (c) 2026 Parot@A.
 
