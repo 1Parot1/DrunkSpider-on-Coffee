@@ -1,0 +1,7 @@
+[☕ = 0]
+function greet(name, message = "Hello, " + name + "!") returns
+[function start]→[return message + " Welcome" + "!"]
+function relay(message) returns
+[function start]→[local saved = message]→[return saved]
+
+[start]→[web greeting = greet("Alice, Bob")]→[web result = relay(greeting)]→[chirp(result)]→[end]

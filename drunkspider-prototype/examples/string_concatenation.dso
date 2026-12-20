@@ -1,0 +1,6 @@
+[☕ = 0]
+
+function describe(n)
+[function start]→[text = toString(n)]→[label = "score: " + text]→[chirp(label)]→[return]
+
+[start]→[describe(42)]→[local status = "coffee"]→[status = status + " time"]→[chirp(status)]→[number = toNumber("4" + "2")]→[chirp(number)]→[end]

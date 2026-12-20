@@ -1,0 +1,3 @@
+[☕ = 0]
+
+[start]→[chirp((length("coffee")) == 6)]→[chirp(6 == (length("coffee")))]→[chirp((length("coffee") == 6))]→[end]

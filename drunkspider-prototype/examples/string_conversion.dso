@@ -1,0 +1,6 @@
+[☕ = 0]
+
+function describe(n)
+[function start]→[text = toString(n)]→[chirp(text)]→[label = toString(true)]→[chirp(label)]→[return]
+
+[start]→[describe(42)]→[local answer = toString(20 + 22)]→[chirp(answer)]→[answer = toString(false)]→[chirp(answer)]→[end]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify tagged v0.2 source and Linux binary release archives."""
+"""Build and verify tagged source and Linux binary release archives."""
 
 from __future__ import annotations
 
@@ -16,7 +16,10 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
-import source_release
+try:
+    import source_release
+except ModuleNotFoundError:
+    from scripts import source_release
 
 
 ROOT = source_release.ROOT
@@ -24,6 +27,8 @@ PACKAGE = "drunkspider-rust-experiment"
 EXECUTABLE = "drunkspider-rust-experiment"
 DEFAULT_TARGET = "x86_64-unknown-linux-gnu"
 TARGET_PATTERN = re.compile(r"[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?\Z")
+UNICODE_DATA_DIRECTORY = source_release.UNICODE_DATA_DIRECTORY
+UNICODE_DATA_FILES = source_release.UNICODE_DATA_DISTRIBUTION_FILES
 README_TEXT = """# DrunkSpider on Coffee v{version}
 
 ## 対応環境
@@ -41,10 +46,27 @@ README_TEXT = """# DrunkSpider on Coffee v{version}
 ./drunkspider --help
 ./drunkspider check program.dso
 ./drunkspider run program.dso
+./drunkspider check display-spider.dso --coordinate-mode display
+./drunkspider run display-spider.dso --coordinate-mode display
 ```
+
+`display-spider.dso` は Unicode 18.0.0 の実験的表示幅を確認する小さなサンプルです。
+必要な公式UnicodeデータとUnicode Licenseは `unicode-data/18.0.0/` に同梱しています。
+実行時のダウンロードは不要です。Rustバイナリは展開後そのまま利用できます。
+Python版から使う場合は `graphemeu==0.11.0` を事前にインストールしてください。
+`DRUNKSPIDER_UNICODE_DATA` を指定すると、同梱データの代わりに指定先を検証して使います。
 
 インストーラーは不要です。RustやPythonも実行時には必要ありません。
 ソース、仕様、ライセンスは同じリリースのsourceアーカイブを参照してください。
+
+通常モードを別ディレクトリで確認する場合は、展開後に次を実行します。
+
+```sh
+python3 scripts/verify_offline.py --rust-binary /path/to/drunkspider
+```
+
+この手順はローカル依存と `legacy` の `--version`・`check`・`run` を確認します。
+外部ネットワークを遮断できたことの証明ではありません。
 
 Copyright (c) 2026 Parot@A. MIT License.
 """
@@ -139,9 +161,32 @@ def create_binary_archive(version: str, target: str, binary: Path) -> Path:
                         ("drunkspider", binary.read_bytes(), 0o755),
                         ("README.md", readme, 0o644),
                         ("LICENSE", license_text, 0o644),
+                        ("display-spider.dso", (ROOT / "drunkspider-prototype" / "examples" / "display-spider.dso").read_bytes(), 0o644),
                     ):
                         member = tarfile.TarInfo(f"{prefix}/{filename}")
                         member.mode = mode
+                        member.mtime = 0
+                        member.uid = member.gid = 0
+                        member.uname = member.gname = ""
+                        member.size = len(content)
+                        archive.addfile(member, io.BytesIO(content))
+                    for directory_name in (
+                        "unicode-data",
+                        "unicode-data/18.0.0",
+                    ):
+                        member = tarfile.TarInfo(f"{prefix}/{directory_name}")
+                        member.type = tarfile.DIRTYPE
+                        member.mode = 0o755
+                        member.mtime = 0
+                        archive.addfile(member)
+                    for filename in UNICODE_DATA_FILES:
+                        content = (
+                            ROOT / UNICODE_DATA_DIRECTORY / filename
+                        ).read_bytes()
+                        member = tarfile.TarInfo(
+                            f"{prefix}/{UNICODE_DATA_DIRECTORY.as_posix()}/{filename}"
+                        )
+                        member.mode = 0o644
                         member.mtime = 0
                         member.uid = member.gid = 0
                         member.uname = member.gname = ""
@@ -206,6 +251,11 @@ def extract_binary(archive_path: Path, destination: Path, expected_prefix: str) 
             f"{prefix}/drunkspider",
             f"{prefix}/README.md",
             f"{prefix}/LICENSE",
+            f"{prefix}/display-spider.dso",
+            *(
+                f"{prefix}/{UNICODE_DATA_DIRECTORY.as_posix()}/{filename}"
+                for filename in UNICODE_DATA_FILES
+            ),
         }
         names = {member.name for member in members if member.isfile()}
         if names != expected:
@@ -234,8 +284,219 @@ def extract_binary(archive_path: Path, destination: Path, expected_prefix: str) 
     return executable
 
 
+def verify_binary_display_sample(executable: Path, root: Path) -> None:
+    sample = root / "display-spider.dso"
+    expected = '[☕ = 0]\n[start]→[chirp("🕷️")]\n                    ↓\n                    [end]\n'.encode("utf-8")
+    if not sample.is_file():
+        raise ValueError("binary archive is missing display-spider.dso")
+    if sample.read_bytes() != expected:
+        raise ValueError("display-spider.dso in binary archive differs from the release sample")
+
+    unicode_root = root / UNICODE_DATA_DIRECTORY
+    missing = [name for name in UNICODE_DATA_FILES if not (unicode_root / name).is_file()]
+    if missing:
+        raise ValueError(
+            "binary archive is missing bundled Unicode data: " + ", ".join(missing)
+        )
+
+    environment = os.environ.copy()
+    environment.pop("DRUNKSPIDER_UNICODE_DATA", None)
+    for command in ("check", "run"):
+        result = subprocess.run(
+            [str(executable), command, str(sample), "--coordinate-mode", "display"],
+            cwd=root,
+            env=environment,
+            check=False,
+            capture_output=True,
+        )
+        if result.returncode != 0:
+            raise ValueError(
+                f"display sample display {command} failed ({result.returncode}): "
+                + result.stderr.decode("utf-8", errors="replace")
+            )
+        if result.stderr:
+            raise ValueError(f"display sample display {command} wrote unexpected stderr")
+        if command == "run" and result.stdout != "🕷️\n".encode("utf-8"):
+            raise ValueError("display sample display run produced unexpected output")
+
+
+def verification_environment_info(python: str, target: str) -> dict[str, str]:
+    import platform
+    import sys
+    import subprocess
+
+    python_version = subprocess.run(
+        [python, "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    python_label = (python_version.stdout or python_version.stderr).strip() or "unknown"
+    def tool_version(name: str) -> str:
+        try:
+            result = subprocess.run(
+                [name, "--version"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return result.stdout.strip() or result.stderr.strip() or "unknown"
+        except FileNotFoundError:
+            return "not found"
+
+    rust_label = tool_version("rustc")
+    cargo_label = tool_version("cargo")
+    unicode_data = os.environ.get("DRUNKSPIDER_UNICODE_DATA")
+    if not unicode_data:
+        unicode_data = str(ROOT / UNICODE_DATA_DIRECTORY)
+    return {
+        "platform": platform.platform(),
+        "python": python_label,
+        "rustc": rust_label,
+        "cargo": cargo_label,
+        "target": target,
+        "architecture": platform.machine(),
+        "unicode-data": (str(Path(unicode_data).resolve()) if unicode_data else "not set"),
+    }
+
+
+def write_verification_report(
+    version: str,
+    target: str,
+    python: str,
+    output: Path | None = None,
+    unicode_status: str | None = None,
+    timeout_status: str = "not run",
+) -> Path:
+    directory = ROOT / "dist"
+    directory.mkdir(parents=True, exist_ok=True)
+    destination = output or (directory / f"drunkspider-{version}-verification.txt")
+    lines = [
+        "DrunkSpider verification report",
+        f"version: {version}",
+        f"target: {target}",
+        "network-namespace-probe-timeout-test: covered (5 seconds; TimeoutExpired => failure)",
+        f"network-namespace-probe-timeout-status: {timeout_status}",
+    ]
+    for key, value in verification_environment_info(python, target).items():
+        lines.append(f"{key}: {value}")
+    unicode_data = os.environ.get("DRUNKSPIDER_UNICODE_DATA")
+    if not unicode_data:
+        unicode_data = str(ROOT / UNICODE_DATA_DIRECTORY)
+    if unicode_status:
+        status_kind = unicode_status.lower()
+        if status_kind.startswith("passed"):
+            lines.append(f"unicode-display-sample-status: passed")
+        elif status_kind.startswith("failed"):
+            lines.append(f"unicode-display-sample-status: failed")
+        else:
+            lines.append(f"unicode-display-sample-status: {unicode_status}")
+        lines.append(f"unicode-display-sample: {unicode_status}")
+    else:
+        unicode_root = Path(unicode_data).resolve()
+        required = (
+            "DerivedCoreProperties-18.0.0.txt",
+            "DerivedGeneralCategory-18.0.0.txt",
+            "EastAsianWidth-18.0.0.txt",
+            "PropList-18.0.0.txt",
+            "emoji-data-18.0.0.txt",
+            "emoji-variation-sequences-18.0.0.txt",
+            "emoji-sequences-18.0.0.txt",
+            "emoji-zwj-sequences-18.0.0.txt",
+        )
+        missing = [name for name in required if not (unicode_root / name).is_file()]
+        if missing:
+            lines.append("unicode-display-sample-status: failed")
+            lines.append("unicode-display-sample: missing required files: " + ", ".join(missing))
+        else:
+            lines.append("unicode-display-sample-status: configured")
+            lines.append(f"unicode-display-sample: configured ({unicode_root}); 8 required files")
+    destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return destination
+
+
+def append_verification_status(
+    version: str,
+    status: str,
+    detail: str | None = None,
+) -> Path:
+    report = ROOT / "dist" / f"drunkspider-{version}-verification.txt"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    from datetime import datetime, timezone
+
+    lines = report.read_text(encoding="utf-8").splitlines() if report.exists() else [
+        "DrunkSpider verification report",
+        f"version: {version}",
+    ]
+    lines = [
+        line
+        for line in lines
+        if not line.startswith("status:")
+        and not line.startswith("failure:")
+        and not line.startswith("failure-type:")
+        and not line.startswith("completed-at:")
+    ]
+    lines.append(f"status: {status}")
+    if detail:
+        lines.append(f"failure: {detail}")
+    lines.append(f"completed-at: {datetime.now(timezone.utc).isoformat()}")
+    report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return report
+
+
+def append_verification_failure(version: str, error: object) -> Path:
+    return append_verification_status(
+        version,
+        "failed",
+        f"{type(error).__name__}: {error}",
+    )
+
+
+def verify_binary_version(executable: Path, version: str) -> None:
+    expected = version.removeprefix("v")
+    result = subprocess.run(
+        [str(executable), "--version"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ValueError(f"binary --version failed ({result.returncode})")
+    if result.stderr:
+        raise ValueError("binary --version wrote unexpected stderr")
+    try:
+        text = result.stdout.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("binary --version output is not UTF-8") from error
+    lines = text.splitlines()
+    if lines[:1] != [f"DrunkSpider {expected}"]:
+        raise ValueError(
+            f"binary --version version mismatch: expected DrunkSpider {expected}, got {text!r}"
+        )
+    if lines[1:] != ["display Unicode 18.0.0 (experimental)"]:
+        raise ValueError("binary --version display Unicode line mismatch")
+
+
+def verify_cargo_version(version: str) -> None:
+    cargo_toml = ROOT / "drunkspider-rust-experiment" / "Cargo.toml"
+    content = cargo_toml.read_text(encoding="utf-8")
+    match = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', content, re.MULTILINE)
+    if match is None:
+        raise ValueError("cannot determine Rust Cargo.toml version")
+    expected = version.removeprefix("v")
+    if match.group(1) != expected:
+        raise ValueError(
+            f"Cargo.toml version mismatch: expected {expected}, got {match.group(1)}"
+        )
+
+
 def verify_release(version: str, target: str, python: str) -> None:
     directory = ROOT / "dist"
+    report = write_verification_report(version, target, python)
+    print(f"Verification report: {report}")
+    verify_cargo_version(version)
+    print("Verification environment:")
+    for key, value in verification_environment_info(python, target).items():
+        print(f"  {key}: {value}")
     source = directory / f"drunkspider-{version}-source.tar.gz"
     binary_archive = directory / f"drunkspider-{version}-{target}.tar.gz"
     if not source.is_file() or not binary_archive.is_file():
@@ -244,6 +505,8 @@ def verify_release(version: str, target: str, python: str) -> None:
     with tempfile.TemporaryDirectory(prefix="drunkspider-binary-verify-") as temporary:
         expected_prefix = binary_archive.name.removesuffix(".tar.gz")
         executable = extract_binary(binary_archive, Path(temporary), expected_prefix)
+        verify_binary_version(executable, version)
+        verify_binary_display_sample(executable, executable.parent)
         source_release.verify_archive(source, python, executable)
         subprocess.run(
             [str(executable), "--help"],
@@ -251,6 +514,8 @@ def verify_release(version: str, target: str, python: str) -> None:
             check=True,
             stdout=subprocess.DEVNULL,
         )
+    report = append_verification_status(version, "passed")
+    print(f"Verification report updated: {report}")
     print("Release archives, executable permissions, and checksums verified.")
 
 
@@ -258,7 +523,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     prepare = commands.add_parser("prepare", help="build both tagged release archives")
-    prepare.add_argument("version", help="tag and Cargo version, for example v0.2.0")
+    prepare.add_argument("version", help="release tag and Cargo version (for example vX.Y.Z)")
     prepare.add_argument("--target", default=DEFAULT_TARGET)
     verify = commands.add_parser("verify", help="verify archives and their SHA-256 sums")
     verify.add_argument("version")
@@ -285,6 +550,9 @@ def main() -> int:
         subprocess.CalledProcessError,
         tarfile.TarError,
     ) as error:
+        if arguments.action == "verify":
+            failed_report = append_verification_failure(arguments.version, error)
+            print(f"Verification failure report: {failed_report}", file=sys.stderr)
         print(f"release bundle failed: {error}", file=sys.stderr)
         return 1
     return 0

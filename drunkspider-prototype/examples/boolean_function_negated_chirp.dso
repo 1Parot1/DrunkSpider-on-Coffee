@@ -1,0 +1,5 @@
+[☕ = 0]
+function echo(value) returns
+[function start]→[return value]
+
+[start]→[local inverted = !echo(true)]→[chirp(inverted)]→[chirp(!echo(false))]→[end]

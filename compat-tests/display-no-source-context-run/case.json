@@ -1,0 +1,25 @@
+{
+  "id": "coordinate-display-no-source-context-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/incomplete-tag-flag.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": ["U+1F3F4 U+E0067 U+E0062"],
+      "not_contains": ["  2 | ", ">>", "source context omitted"]
+    }
+  }
+}

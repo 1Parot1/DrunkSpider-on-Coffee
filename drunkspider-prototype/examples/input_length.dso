@@ -1,0 +1,9 @@
+[☕ = 0]
+
+                                                                                                                            [start]
+                                                                                                                            ↓
+[end]←[chirp(count)]←[count = length(cleaned)]←[cleaned = trim(food)]←[chirp(raw_count)]←[raw_count = length(food)]←[input]─[eat 🪰 as food]
+                                                                                                                            │
+                                                                                                                            [done]
+                                                                                                                            ↓
+                                                                                                                            [chirp("done")]→[end]

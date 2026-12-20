@@ -1,0 +1,29 @@
+# Independently specified Unicode 18 candidate segmentation expectations.
+# This tests segmentation, not permitted source syntax or display width.
+# ASCII, canonical alternatives, leading and repeated combining marks.
+÷ 0041 ÷ 0042 ÷
+÷ 00E9 ÷ 0058 ÷
+÷ 0065 × 0301 ÷ 0058 ÷
+÷ 0301 × 0308 ÷ 0041 ÷
+÷ 0065 × 0301 × 0308 ÷ 0058 ÷
+# Copyright and spider with and without variation selectors.
+÷ 00A9 ÷ 0058 ÷
+÷ 00A9 × FE0E ÷ 0058 ÷
+÷ 00A9 × FE0F ÷ 0058 ÷
+÷ 1F577 ÷ 0058 ÷
+÷ 1F577 × FE0E ÷ 0058 ÷
+÷ 1F577 × FE0F ÷ 0058 ÷
+# Combining mark on an ASCII road symbol and unsupported VS example.
+÷ 002D × 0301 ÷ 0058 ÷
+÷ 002D × FE0F ÷ 0058 ÷
+# Emoji modifier, ZWJ, flags, and a dangling regional indicator.
+÷ 1F44D × 1F3FD ÷ 0058 ÷
+÷ 1F469 × 200D × 1F4BB ÷ 0058 ÷
+÷ 1F1EF × 1F1F5 ÷ 1F1FA × 1F1F8 ÷ 1F1E8 ÷
+# Indic consonant sequences with and without ZWNJ.
+÷ 0915 × 094D × 0924 ÷
+÷ 0915 × 094D × 0924 × 094D × 092F ÷
+÷ 0915 × 094D × 200C ÷ 0924 ÷
+# CRLF and other controls have boundaries independent of rendering.
+÷ 0041 ÷ 000D × 000A ÷ 0042 ÷
+÷ 0041 ÷ 0009 ÷ 0042 ÷

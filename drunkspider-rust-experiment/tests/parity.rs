@@ -12,6 +12,7 @@ const MODES: &[&[&str]] = &[
     &["run", "--strict-unreachable"],
     &["run", "--spidercam"],
     &["run", "--spidercam-step"],
+    &["map"],
 ];
 
 fn fixture_files(directory: &Path) -> Vec<PathBuf> {
@@ -191,7 +192,7 @@ fn python_and_rust_sigint_during_spidercam_step() {
         python_stderr,
         [
             rust_stderr.as_slice(),
-            format!("{}: interrupted by user\n", fixture.display()).as_bytes()
+            format!("[raw] \"{}\": interrupted by user\n", fixture.display()).as_bytes()
         ]
         .concat()
     );
@@ -295,6 +296,22 @@ fn python_fixture_parity() {
             Some(input),
         );
     }
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_numeric_function_experiment_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/numeric_functions.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
 }
 
 #[test]
@@ -565,10 +582,11 @@ fn python_map_character_diagnostic_representations() {
             let actual = compare(&python, &prototype, &path, args, None);
             assert_eq!(actual.status.code(), Some(2), "{character:?} {args:?}");
             assert!(actual.stdout.is_empty(), "{character:?} {args:?}");
+            let escaped_representation = representation.replace('\\', "\\\\").replace('"', "\\\"");
             assert!(
-                String::from_utf8(actual.stderr)
-                    .unwrap()
-                    .contains(&format!("unsupported map character {representation}")),
+                String::from_utf8(actual.stderr).unwrap().contains(&format!(
+                    "unsupported map character {escaped_representation}"
+                )),
                 "{character:?} {args:?}"
             );
         }
@@ -597,12 +615,12 @@ fn python_map_character_diagnostic_representations() {
             "{args:?}"
         );
         assert!(
-            rust_stderr.contains("unsupported map character '\\u0301'"),
+            rust_stderr.contains("unsupported map character '\\\\u0301'"),
             "{args:?}"
         );
         assert_eq!(
             rust_stderr.replace(
-                "unsupported map character '\\u0301'",
+                "unsupported map character '\\\\u0301'",
                 "unsupported map character '\u{301}'"
             ),
             py_stderr,
@@ -636,15 +654,12 @@ fn python_invalid_utf8_source_byte_position_parity() {
                 let actual = compare(&python, &prototype, &path, args, None);
                 assert_eq!(actual.status.code(), Some(2));
                 assert!(actual.stdout.is_empty());
-                assert_eq!(
-                    actual.stderr,
-                    format!(
-                        "{}: invalid UTF-8 at byte {}\n",
-                        path.display(),
-                        prefix.len() + 1
-                    )
-                    .as_bytes()
-                );
+                let stderr = String::from_utf8(actual.stderr.clone()).unwrap();
+                assert!(stderr.contains(&format!(
+                    "[raw] \"invalid UTF-8 at byte {}",
+                    prefix.len() + 1
+                )));
+                assert!(stderr.contains("line ") && stderr.contains("byte-column "));
             }
         }
     }
@@ -707,15 +722,15 @@ fn python_many_branches_parity() {
             let input = (args.contains(&"--spidercam-step")).then_some(steps.as_bytes());
             let result = compare(&python, &prototype, &path, args, input);
             assert_eq!(result.status.code(), Some(0), "{selected}: {args:?}");
-            assert_eq!(
-                result.stdout,
-                if args[0] == "run" {
-                    format!("{selected}\n").into_bytes()
-                } else {
-                    Vec::new()
-                },
-                "{selected}: {args:?}"
-            );
+            if args[0] == "run" {
+                assert_eq!(
+                    result.stdout,
+                    format!("{selected}\n").into_bytes(),
+                    "{selected}: {args:?}"
+                );
+            } else if args[0] != "map" {
+                assert!(result.stdout.is_empty(), "{selected}: {args:?}");
+            }
         }
         let steps = "\n".repeat(2 + selected.min(50)) + "q\n";
         let result = compare(
@@ -756,12 +771,16 @@ fn python_many_branches_parity() {
                     Some(expected_code),
                     "{stage} {selected}: {args:?}"
                 );
-                let expected = if running && expected_code == 0 {
-                    format!("{selected}\n")
+                if args[0] == "map" && expected_code == 0 {
+                    assert!(!result.stdout.is_empty(), "{stage} {selected}");
                 } else {
-                    String::new()
-                };
-                assert_eq!(result.stdout, expected.as_bytes(), "{stage} {selected}");
+                    let expected = if running && expected_code == 0 {
+                        format!("{selected}\n")
+                    } else {
+                        String::new()
+                    };
+                    assert_eq!(result.stdout, expected.as_bytes(), "{stage} {selected}");
+                }
                 let stderr = String::from_utf8(result.stderr).unwrap();
                 if stage == "invalid" {
                     assert!(stderr.contains("unsupported or invalid box [chirp(1.0)]"));
@@ -1145,10 +1164,7 @@ fn python_maximum_caffeine_spidercam_parity() {
                 assert!(
                     stderr.contains("[SpiderCam step=30003 before line=4 offset=25 caffeine=0]")
                 );
-                assert!(stderr.ends_with(&format!(
-                    "{}: SpiderCam interrupted by user\n",
-                    path.display()
-                )));
+                assert!(stderr.ends_with(": [raw] \"SpiderCam interrupted by user\"\n"));
             } else {
                 assert_eq!(
                     stderr
@@ -1467,7 +1483,7 @@ fn python_close_match_suggestion_ranking_parity() {
             );
             assert!(
                 stderr.ends_with(&format!(
-                    "A later or unreachable assignment does not initialize it.{suggestion}\n"
+                    "A later or unreachable assignment does not initialize it.{suggestion}\"\n"
                 )),
                 "missing={missing} reverse={reverse}: {stderr}"
             );
@@ -1516,7 +1532,7 @@ fn python_close_match_suggestion_ranking_parity() {
             let stderr = String::from_utf8(output.stderr).unwrap();
             assert!(
                 stderr.ends_with(&format!(
-                    "A later or unreachable assignment does not initialize it. Did you mean: {}, {}, {}?\n",
+                    "A later or unreachable assignment does not initialize it. Did you mean: {}, {}, {}?\"\n",
                     expected[0], expected[1], expected[2]
                 )),
                 "length={length} reverse={reverse}: {stderr}"
@@ -1702,15 +1718,11 @@ fn python_rounding_across_digit_boundary_parity() {
                     .then_some(input.as_bytes()),
             );
             assert_eq!(result.status.code(), Some(0), "{increment}: {args:?}");
-            assert_eq!(
-                result.stdout,
-                if args[0] == "run" {
-                    expected.as_bytes()
-                } else {
-                    b""
-                },
-                "{increment}: {args:?}"
-            );
+            if args[0] == "run" {
+                assert_eq!(result.stdout, expected.as_bytes(), "{increment}: {args:?}");
+            } else if args[0] != "map" {
+                assert!(result.stdout.is_empty(), "{increment}: {args:?}");
+            }
         }
         for (input, value) in [("\n\n\nq\n", "9".repeat(34)), ("\n\n\n\nq\n", after)] {
             let result = compare(
@@ -1723,7 +1735,10 @@ fn python_rounding_across_digit_boundary_parity() {
             assert_eq!(result.status.code(), Some(130), "{increment}: {input:?}");
             assert!(result.stdout.is_empty(), "{increment}: {input:?}");
             let stderr = String::from_utf8(result.stderr).unwrap();
-            assert!(stderr.contains(&format!("variables: {{a={value}, b={}}}", "9".repeat(34))));
+            assert!(stderr.contains(&format!(
+                "variables: {{[raw] \"a\"=[raw] \"{value}\", [raw] \"b\"=[raw] \"{}\"}}",
+                "9".repeat(34)
+            )));
             assert!(!stderr.contains(" finished "));
         }
     }
@@ -2019,11 +2034,11 @@ fn python_many_sequential_loops_share_caffeine_parity() {
                 Some(if failed { 1 } else { 0 }),
                 "{cups}: {args:?}"
             );
-            assert_eq!(
-                result.stdout,
-                if running { expected.as_bytes() } else { b"" },
-                "{cups}: {args:?}"
-            );
+            if running {
+                assert_eq!(result.stdout, expected.as_bytes(), "{cups}: {args:?}");
+            } else if args[0] != "map" {
+                assert!(result.stdout.is_empty(), "{cups}: {args:?}");
+            }
             if running && args.contains(&"--spidercam") {
                 let stderr = String::from_utf8(result.stderr).unwrap();
                 assert_eq!(stderr.contains(" finished "), !failed, "{cups}");
@@ -2033,7 +2048,10 @@ fn python_many_sequential_loops_share_caffeine_parity() {
                             && line.contains(&format!("caffeine={}]", cups - 20))),
                         "{cups}"
                     );
-                    assert!(stderr.contains("variables: {n=20}"), "{cups}");
+                    assert!(
+                        stderr.contains("variables: {[raw] \"n\"=[raw] \"20\"}"),
+                        "{cups}"
+                    );
                 }
             }
         }
@@ -2055,7 +2073,7 @@ fn python_many_sequential_loops_share_caffeine_parity() {
             );
             assert!(stderr.contains("caffeine=0]"), "{cups}");
             assert!(
-                stderr.contains(&format!("variables: {{n={cups}}}")),
+                stderr.contains(&format!("variables: {{[raw] \"n\"=[raw] \"{cups}\"}}")),
                 "{cups}"
             );
             assert!(!stderr.contains("caffeine exhausted"), "{cups}");

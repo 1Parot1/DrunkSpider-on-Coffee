@@ -1,0 +1,20 @@
+[☕ = 0]
+function echo(value) returns
+[function start]→[return value]
+function is_above(value, limit) returns
+[function start]→[return (echo((value))) > limit]
+function is_not_above(value, limit) returns
+[function start]→[return !(echo(value) > limit)]
+function has_minimum_length(text, minimum) returns
+[function start]→[return ((length(text)) > minimum)]
+function is_within_maximum_length(text, maximum) returns
+[function start]→[return maximum >= (length(text))]
+function has_minimum_length_with_offset(text, minimum) returns
+[function start]→[return (length(text) + 1) >= minimum]
+function is_sum_equal(value, total) returns
+[function start]→[return (value + 1) == total]
+function is_coffee_word(text) returns
+[function start]→[return ("co" + text) == "coffee"]
+function is_parenthesized_above(value, limit) returns
+[function start]→[return ((echo(value) > limit))]
+[start]→[chirp(is_above(4, 3))]→[chirp(is_above(2, 3))]→[chirp(is_not_above(2, 3))]→[chirp(is_parenthesized_above(4, 3))]→[chirp(has_minimum_length("coffee", 3))]→[chirp(is_within_maximum_length("tea", 3))]→[chirp(has_minimum_length_with_offset("coffee", 7))]→[chirp(is_sum_equal(2, 3))]→[chirp(is_coffee_word("ffee"))]→[end]

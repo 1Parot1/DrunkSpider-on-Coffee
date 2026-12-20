@@ -1,0 +1,5 @@
+[☕ = 0]
+function add(left, right) returns
+[function start]→[return left + right]
+
+[start]→[answer = add(20, 22)]→[chirp(answer)]→[end]

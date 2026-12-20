@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[shown = "score: " + toString(42)]→[chirp(shown)]→[chirp(toString(length(trim(" coffee "))) + " chars")]→[number = toNumber("4" + "2") + length("x")]→[chirp(number)]→[end]

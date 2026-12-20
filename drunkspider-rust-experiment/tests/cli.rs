@@ -1,6 +1,8 @@
 mod common;
 
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,6 +11,1515 @@ fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../compat-tests/materials")
         .join(name)
+}
+
+fn legacy_view(value: String) -> String {
+    let mut output = String::new();
+    let mut index = 0;
+    while index < value.len() {
+        let remaining = &value[index..];
+        let prefix = if remaining.starts_with("[raw] \"") {
+            Some("[raw] \"")
+        } else if remaining.starts_with("[escaped] \"") {
+            Some("[escaped] \"")
+        } else {
+            None
+        };
+        let Some(prefix) = prefix else {
+            let ch = remaining.chars().next().unwrap();
+            output.push(ch);
+            index += ch.len_utf8();
+            continue;
+        };
+        index += prefix.len();
+        while index < value.len() {
+            let content = &value[index..];
+            let ch = content.chars().next().unwrap();
+            index += ch.len_utf8();
+            if ch == '"' {
+                break;
+            }
+            if ch != '\\' {
+                output.push(ch);
+                continue;
+            }
+            if index >= value.len() {
+                output.push('\\');
+                continue;
+            }
+            let content = &value[index..];
+            let next = content.chars().next().unwrap();
+            if next == '\\' || next == '"' {
+                output.push(next);
+                index += next.len_utf8();
+            } else if content.starts_with("u{") {
+                if let Some(end) = content.find('}') {
+                    if let Ok(codepoint) = u32::from_str_radix(&content[2..end], 16) {
+                        if let Some(decoded_char) = char::from_u32(codepoint) {
+                            output.push(decoded_char);
+                            index += end + 1;
+                            continue;
+                        }
+                    }
+                }
+                output.push('\\');
+            } else {
+                output.push('\\');
+            }
+        }
+    }
+    output
+}
+
+#[test]
+fn future_module_declarations_are_explicitly_rejected() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-module-diagnostics-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for declaration in [
+        "weave \"./missing.dso\" as greeting",
+        "publish function greet()",
+        "function greet()",
+        "weave",
+    ] {
+        let keyword = declaration.split(' ').next().unwrap();
+        for (prefix, row) in [("", 1), ("[☕ = 0]\n", 2)] {
+            std::fs::write(
+                &path,
+                format!("{prefix}  {declaration}\n[start]→[chirp(\"later\")]→[end]"),
+            )
+            .unwrap();
+            for command in ["check", "map", "run"] {
+                for no_context in [false, true] {
+                    let mut process = Command::new(binary);
+                    process
+                        .arg(command)
+                        .arg(&path)
+                        .env_remove("DRUNKSPIDER_UNICODE_DATA");
+                    if no_context {
+                        process.arg("--no-source-context");
+                    }
+                    let output = process.output().unwrap();
+                    let stderr = String::from_utf8(output.stderr).unwrap();
+                    assert_eq!(output.status.code(), Some(2), "{stderr}");
+                    assert!(output.stdout.is_empty());
+                    assert!(stderr.contains(&format!(":{row}:3: error:")), "{stderr}");
+                    assert!(stderr.contains(&format!(
+                        "{keyword} declarations are not supported by this CLI"
+                    )));
+                    if keyword == "function" {
+                        assert!(stderr.contains("require --experimental-functions"));
+                    } else {
+                        assert!(
+                            stderr
+                                .contains("Modules and user-defined functions are not implemented")
+                        );
+                    }
+                    assert!(!stderr.contains("cannot read"));
+                    if no_context {
+                        assert!(!stderr.contains(" | "));
+                    } else {
+                        assert!(
+                            stderr.contains(&format!(">>{}<<", keyword.chars().next().unwrap()))
+                        );
+                    }
+                }
+            }
+        }
+    }
+    std::fs::write(
+        &path,
+        "[☕ = 0]\n// weave \"./missing.dso\"\n// publish function greet()\n// function greet()\n\
+         [start]→[web weave_count = 1]→[chirp(weave_count)]→[chirp(\"weave publish function\")]→[end]",
+    ).unwrap();
+    let output = Command::new(binary).arg("run").arg(&path).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"1\nweave publish function\n");
+    for word in ["weaver", "publisher", "functional", "wb", "pb", "Weave"] {
+        std::fs::write(&path, format!("[☕ = 0]\n{word} something\n[start]→[end]")).unwrap();
+        let output = Command::new(binary)
+            .arg("check")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            !String::from_utf8_lossy(&output.stderr).contains("declarations are not supported")
+        );
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn map_command_previews_source_and_box_connections() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let output = Command::new(binary)
+        .arg("map")
+        .arg(fixture("hello.dso"))
+        .env_remove("DRUNKSPIDER_UNICODE_DATA")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let stdout = legacy_view(String::from_utf8(output.stdout).unwrap());
+    assert!(stdout.starts_with("Source:\n   1 | [☕ = 10]\n"));
+    assert!(stdout.contains("Execution boxes (source code-point columns):\n"));
+    assert!(stdout.contains("  #1 [start] (3:1) from: (entry) | next: #2\n"));
+    assert!(stdout.contains("  #2 [chirp(\"Hello, World!\")] (3:11) from: #1 | next: #3\n"));
+    assert!(stdout.contains("  #3 [end] (3:38) from: #2 | next: (exit)\n"));
+
+    let branch_output = Command::new(binary)
+        .arg("map")
+        .arg(fixture("branch.dso"))
+        .env_remove("DRUNKSPIDER_UNICODE_DATA")
+        .output()
+        .unwrap();
+    assert_eq!(branch_output.status.code(), Some(0));
+    let branch_stdout = legacy_view(String::from_utf8(branch_output.stdout).unwrap());
+    assert!(branch_stdout.contains("next: true: #"));
+    assert!(branch_stdout.contains(", false: #"));
+
+    let unreachable_output = Command::new(binary)
+        .arg("map")
+        .arg(fixture("unreachable.dso"))
+        .env_remove("DRUNKSPIDER_UNICODE_DATA")
+        .output()
+        .unwrap();
+    assert_eq!(unreachable_output.status.code(), Some(0));
+    assert!(
+        legacy_view(String::from_utf8(unreachable_output.stdout).unwrap())
+            .contains("[unreachable]")
+    );
+    assert!(
+        legacy_view(String::from_utf8(unreachable_output.stderr).unwrap())
+            .contains("warning: unreachable box")
+    );
+}
+
+#[test]
+fn coordinate_mode_defaults_to_legacy_and_validates_cli_values() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let source = fixture("hello.dso");
+    for arguments in [
+        vec!["check".to_owned(), source.display().to_string()],
+        vec![
+            "--coordinate-mode".to_owned(),
+            "legacy".to_owned(),
+            "check".to_owned(),
+            source.display().to_string(),
+        ],
+        vec![
+            "check".to_owned(),
+            "--coordinate-mode=legacy".to_owned(),
+            source.display().to_string(),
+        ],
+        vec![
+            "check".to_owned(),
+            source.display().to_string(),
+            "--coordinate-mode".to_owned(),
+            "legacy".to_owned(),
+        ],
+    ] {
+        let output = Command::new(binary)
+            .env_remove("DRUNKSPIDER_UNICODE_DATA")
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert!(output.stdout.is_empty());
+        assert!(output.stderr.is_empty());
+    }
+
+    for (arguments, expected) in [
+        (
+            vec![
+                "check".to_owned(),
+                source.display().to_string(),
+                "--coordinate-mode".to_owned(),
+            ],
+            "--coordinate-mode requires a value",
+        ),
+        (
+            vec![
+                "check".to_owned(),
+                source.display().to_string(),
+                "--coordinate-mode=unknown".to_owned(),
+            ],
+            "invalid coordinate mode",
+        ),
+        (
+            vec![
+                "check".to_owned(),
+                source.display().to_string(),
+                "--coordinate-mode".to_owned(),
+                "legacy".to_owned(),
+                "--coordinate-mode".to_owned(),
+                "display".to_owned(),
+            ],
+            "may only be specified once",
+        ),
+    ] {
+        let output = Command::new(binary)
+            .env_remove("DRUNKSPIDER_UNICODE_DATA")
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(
+            legacy_view(String::from_utf8(output.stderr).unwrap()).contains(expected),
+            "{expected}"
+        );
+    }
+}
+
+#[test]
+fn display_mode_uses_bundled_unicode_data_without_environment_override() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../drunkspider-prototype/examples/display-spider.dso");
+    for (command, expected_stdout) in [("check", b"".as_slice()), ("run", "🕷️\n".as_bytes())] {
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(&sample)
+            .arg("--coordinate-mode")
+            .arg("display")
+            .env_remove("DRUNKSPIDER_UNICODE_DATA")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+        assert_eq!(output.stdout, expected_stdout);
+        assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn display_mode_uses_explicit_external_unicode_data_directory() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "drunkspider-external-unicode-data-{}-{unique}",
+        std::process::id()
+    ));
+    let external_data = root.join("external-unicode-data");
+    std::fs::create_dir_all(&external_data).unwrap();
+    let bundled_data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../unicode-data/18.0.0");
+    for entry in std::fs::read_dir(&bundled_data).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), external_data.join(entry.file_name())).unwrap();
+        }
+    }
+
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../drunkspider-prototype/examples/display-spider.dso");
+    for (command, expected_stdout) in [("check", b"".as_slice()), ("run", "🕷️\n".as_bytes())] {
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(&sample)
+            .arg("--coordinate-mode")
+            .arg("display")
+            .env("DRUNKSPIDER_UNICODE_DATA", &external_data)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+        assert_eq!(output.stdout, expected_stdout);
+        assert!(output.stderr.is_empty());
+    }
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn display_connections_cannot_use_continuation_cells() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-continuation-cell-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let valid_sources = [
+        format!(
+            "[☕ = 0]\n[start]→[chirp(\"漢\")]\n{}↓\n{}[end]",
+            " ".repeat(16),
+            " ".repeat(16),
+        ),
+        format!(
+            "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"漢\")]→[end]",
+            " ".repeat(8),
+            " ".repeat(8),
+        ),
+        format!(
+            "[☕ = 0]\n[chirp(\"漢\")]→[end]\n{}↑\n{}[start]",
+            " ".repeat(8),
+            " ".repeat(8),
+        ),
+        format!(
+            "[☕ = 0]\n{}[end]\n{}↑\n[start]→[chirp(\"漢\")]",
+            " ".repeat(16),
+            " ".repeat(16),
+        ),
+    ];
+    for source in &valid_sources {
+        std::fs::write(&path, source).unwrap();
+        for (command, expected_stdout) in [("check", b"".as_slice()), ("run", "漢\n".as_bytes())] {
+            let output = Command::new(binary)
+                .arg(command)
+                .arg(&path)
+                .arg("--coordinate-mode")
+                .arg("display")
+                .env_remove("DRUNKSPIDER_UNICODE_DATA")
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+            assert_eq!(output.stdout, expected_stdout);
+            assert!(output.stderr.is_empty());
+        }
+    }
+
+    let invalid_sources = [
+        (
+            format!(
+                "[☕ = 0]\n[start]→[chirp(\"漢\")]\n{}↓\n{}[end]",
+                " ".repeat(17),
+                " ".repeat(17),
+            ),
+            18,
+            "line 2, display columns 17-18",
+        ),
+        (
+            format!(
+                "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"漢\")]→[end]",
+                " ".repeat(9),
+                " ".repeat(9),
+            ),
+            10,
+            "line 4, display columns 9-10",
+        ),
+        (
+            format!(
+                "[☕ = 0]\n[chirp(\"漢\")]→[end]\n{}↑\n{}[start]",
+                " ".repeat(9),
+                " ".repeat(9),
+            ),
+            10,
+            "line 2, display columns 9-10",
+        ),
+        (
+            format!(
+                "[☕ = 0]\n{}[end]\n{}↑\n[start]→[chirp(\"漢\")]",
+                " ".repeat(17),
+                " ".repeat(17),
+            ),
+            18,
+            "line 4, display columns 17-18",
+        ),
+    ];
+    for (index, (source, column, grapheme_range)) in invalid_sources.iter().enumerate() {
+        std::fs::write(&path, source).unwrap();
+        for command in ["check", "run"] {
+            for no_context in [false, true] {
+                let mut process = Command::new(binary);
+                process
+                    .arg(command)
+                    .arg(&path)
+                    .arg("--coordinate-mode")
+                    .arg("display")
+                    .env_remove("DRUNKSPIDER_UNICODE_DATA");
+                if no_context {
+                    process.arg("--no-source-context");
+                }
+                let output = process.output().unwrap();
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                assert_eq!(output.status.code(), Some(2), "{index} {command}: {stderr}");
+                assert!(output.stdout.is_empty(), "{index} {command}");
+                assert!(
+                    stderr.contains("continuation cell"),
+                    "{index} {command}: {stderr}"
+                );
+                assert!(
+                    stderr.contains(&format!(":3:{column}: error:")),
+                    "{index} {command}: {stderr}"
+                );
+                assert!(
+                    stderr.contains(grapheme_range),
+                    "{index} {command}: {stderr}"
+                );
+                if no_context {
+                    assert!(!stderr.contains(" | "), "{index} {command}: {stderr}");
+                } else {
+                    assert!(stderr.contains("  3 | "), "{index} {command}: {stderr}");
+                    assert!(stderr.contains(">>"), "{index} {command}: {stderr}");
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn display_vertical_exit_uses_cluster_lead_cell() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-vertical-wide-exit-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let cases = [
+        (
+            format!(
+                "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"漢\")]\n{}↓\n{}[end]\n",
+                " ".repeat(8),
+                " ".repeat(8),
+                " ".repeat(8),
+                " ".repeat(8),
+            ),
+            true,
+        ),
+        (
+            format!(
+                "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"漢\")]\n{}↓\n{}[end]\n",
+                " ".repeat(8),
+                " ".repeat(8),
+                " ".repeat(9),
+                " ".repeat(9),
+            ),
+            false,
+        ),
+    ];
+
+    for (source, should_succeed) in cases {
+        std::fs::write(&path, source).unwrap();
+        for command in ["check", "run"] {
+            for no_context in [false, true] {
+                let mut process = Command::new(binary);
+                process
+                    .arg(command)
+                    .arg(&path)
+                    .arg("--coordinate-mode")
+                    .arg("display")
+                    .env_remove("DRUNKSPIDER_UNICODE_DATA");
+                if no_context {
+                    process.arg("--no-source-context");
+                }
+                let output = process.output().unwrap();
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                if should_succeed {
+                    assert_eq!(output.status.code(), Some(0), "{command}: {stderr}");
+                    assert_eq!(
+                        output.stdout,
+                        if command == "run" { "漢\n" } else { "" }.as_bytes()
+                    );
+                    assert!(stderr.is_empty(), "{command}: {stderr}");
+                } else {
+                    assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+                    assert!(output.stdout.is_empty(), "{command}");
+                    assert!(stderr.contains(":5:10: error:"), "{command}: {stderr}");
+                    assert!(stderr.contains("continuation cell"), "{command}: {stderr}");
+                    assert!(
+                        stderr.contains("line 4, display columns 9-10"),
+                        "{command}: {stderr}"
+                    );
+                    if no_context {
+                        assert!(!stderr.contains("  5 | "), "{command}: {stderr}");
+                    } else {
+                        assert!(stderr.contains("  5 | "), "{command}: {stderr}");
+                        assert!(stderr.contains(">>"), "{command}: {stderr}");
+                    }
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn display_rejects_continuation_cell_of_multi_codepoint_grapheme() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-multi-codepoint-continuation-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let valid_source = format!(
+        "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"漢🕷️\")]→[end]",
+        " ".repeat(10),
+        " ".repeat(10),
+    );
+    std::fs::write(&path, valid_source).unwrap();
+    for (command, expected_stdout) in [("check", b"".as_slice()), ("run", "漢🕷️\n".as_bytes())]
+    {
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(&path)
+            .arg("--coordinate-mode")
+            .arg("display")
+            .env_remove("DRUNKSPIDER_UNICODE_DATA")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+        assert_eq!(output.stdout, expected_stdout);
+        assert!(output.stderr.is_empty());
+    }
+
+    let invalid_source = format!(
+        "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"漢🕷️\")]→[end]",
+        " ".repeat(11),
+        " ".repeat(11),
+    );
+    std::fs::write(&path, invalid_source).unwrap();
+    for command in ["check", "run"] {
+        for no_context in [false, true] {
+            let mut process = Command::new(binary);
+            process
+                .arg(command)
+                .arg(&path)
+                .arg("--coordinate-mode")
+                .arg("display")
+                .env_remove("DRUNKSPIDER_UNICODE_DATA");
+            if no_context {
+                process.arg("--no-source-context");
+            }
+            let output = process.output().unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+            assert!(output.stdout.is_empty(), "{command}");
+            assert!(stderr.contains(":3:12: error:"), "{command}: {stderr}");
+            assert!(
+                stderr.contains("line 4, display columns 11-12"),
+                "{command}: {stderr}"
+            );
+            assert!(stderr.contains("continuation cell"), "{command}: {stderr}");
+            if no_context {
+                assert!(!stderr.contains(" | "), "{command}: {stderr}");
+            } else {
+                assert!(stderr.contains("  3 | "), "{command}: {stderr}");
+                assert!(stderr.contains(">>"), "{command}: {stderr}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn display_identifies_second_wide_grapheme_continuation() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-second-wide-grapheme-continuation-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let source = format!(
+        "[☕ = 0]\n[start]\n↓\n[chirp(\"漢漢\")]\n{}↓\n{}[end]",
+        " ".repeat(11),
+        " ".repeat(11),
+    );
+    std::fs::write(&path, source).unwrap();
+    for command in ["check", "run"] {
+        for no_context in [false, true] {
+            let mut process = Command::new(binary);
+            process
+                .arg(command)
+                .arg(&path)
+                .arg("--coordinate-mode")
+                .arg("display")
+                .env_remove("DRUNKSPIDER_UNICODE_DATA");
+            if no_context {
+                process.arg("--no-source-context");
+            }
+            let output = process.output().unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+            assert!(output.stdout.is_empty(), "{command}");
+            assert!(stderr.contains(":5:12: error:"), "{command}: {stderr}");
+            assert!(
+                stderr.contains("line 4, display columns 11-12"),
+                "{command}: {stderr}"
+            );
+            assert!(stderr.contains("continuation cell"), "{command}: {stderr}");
+            if no_context {
+                assert!(!stderr.contains(" | "), "{command}: {stderr}");
+            } else {
+                assert!(stderr.contains("  5 | "), "{command}: {stderr}");
+                assert!(stderr.contains(">>"), "{command}: {stderr}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn display_vertical_comment_and_blank_rows_break_paths() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-vertical-row-gaps-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let cases = [
+        ("direct", "[start]\n↓\n[end]", true),
+        ("comment before arrow", "[start]\n// gap\n↓\n[end]", false),
+        ("comment after arrow", "[start]\n↓\n  // gap\n[end]", false),
+        ("blank before arrow", "[start]\n\n↓\n[end]", false),
+        ("blank after arrow", "[start]\n↓\n\n[end]", false),
+    ];
+    for (name, map, should_connect) in cases {
+        std::fs::write(&path, format!("[☕ = 0]\n{map}")).unwrap();
+        for command in ["check", "run"] {
+            let output = Command::new(binary)
+                .arg(command)
+                .arg(&path)
+                .arg("--coordinate-mode")
+                .arg("display")
+                .env_remove("DRUNKSPIDER_UNICODE_DATA")
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            if should_connect {
+                assert_eq!(output.status.code(), Some(0), "{name} {command}: {stderr}");
+                assert!(output.stdout.is_empty(), "{name} {command}");
+                assert!(stderr.is_empty(), "{name} {command}");
+            } else {
+                assert_eq!(output.status.code(), Some(2), "{name} {command}: {stderr}");
+                assert!(output.stdout.is_empty(), "{name} {command}");
+                assert!(
+                    stderr.contains("arrow must point into a box")
+                        || stderr.contains("broken path"),
+                    "{name} {command}: {stderr}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn display_equal_width_grapheme_boundaries_control_connections() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-equal-width-boundaries-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let sources = [
+        (
+            format!(
+                "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"漢\")]→[end]",
+                " ".repeat(9),
+                " ".repeat(9),
+            ),
+            true,
+        ),
+        (
+            format!(
+                "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"AB\")]→[end]",
+                " ".repeat(9),
+                " ".repeat(9),
+            ),
+            false,
+        ),
+    ];
+    for (source, should_fail) in sources {
+        std::fs::write(&path, source).unwrap();
+        for command in ["check", "run"] {
+            for no_context in [false, true] {
+                let mut process = Command::new(binary);
+                process
+                    .arg(command)
+                    .arg(&path)
+                    .arg("--coordinate-mode")
+                    .arg("display")
+                    .env_remove("DRUNKSPIDER_UNICODE_DATA");
+                if no_context {
+                    process.arg("--no-source-context");
+                }
+                let output = process.output().unwrap();
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                if should_fail {
+                    assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+                    assert!(output.stdout.is_empty(), "{command}");
+                    assert!(stderr.contains(":3:10: error:"), "{command}: {stderr}");
+                    assert!(
+                        stderr.contains("line 4, display columns 9-10"),
+                        "{command}: {stderr}"
+                    );
+                    assert!(stderr.contains("continuation cell"), "{command}: {stderr}");
+                    if no_context {
+                        assert!(!stderr.contains(" | "), "{command}: {stderr}");
+                    } else {
+                        assert!(stderr.contains("  3 | "), "{command}: {stderr}");
+                        assert!(stderr.contains(">>"), "{command}: {stderr}");
+                    }
+                } else {
+                    let expected_stdout = if command == "check" {
+                        b"".as_slice()
+                    } else {
+                        b"AB\n"
+                    };
+                    assert_eq!(output.status.code(), Some(0), "{command}: {stderr}");
+                    assert_eq!(output.stdout, expected_stdout);
+                    assert!(stderr.is_empty());
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn display_unicode_escape_layout_uses_source_spelling() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-unicode-escape-layout-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let sources = [
+        (
+            format!(
+                "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"漢\")]→[end]",
+                " ".repeat(8),
+                " ".repeat(8),
+            ),
+            false,
+        ),
+        (
+            format!(
+                "[☕ = 0]\n{}[start]\n{}↓\n{}→[end]",
+                " ".repeat(9),
+                " ".repeat(9),
+                r#"[chirp("\u{6F22}")]"#,
+            ),
+            false,
+        ),
+        (
+            format!(
+                "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"漢\")]→[end]",
+                " ".repeat(9),
+                " ".repeat(9),
+            ),
+            true,
+        ),
+    ];
+    for (source, should_fail) in sources {
+        std::fs::write(&path, source).unwrap();
+        for command in ["check", "run"] {
+            for no_context in [false, true] {
+                let mut process = Command::new(binary);
+                process
+                    .arg(command)
+                    .arg(&path)
+                    .arg("--coordinate-mode")
+                    .arg("display")
+                    .env_remove("DRUNKSPIDER_UNICODE_DATA");
+                if no_context {
+                    process.arg("--no-source-context");
+                }
+                let output = process.output().unwrap();
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                if should_fail {
+                    assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+                    assert!(output.stdout.is_empty(), "{command}");
+                    assert!(stderr.contains(":3:10: error:"), "{command}: {stderr}");
+                    assert!(
+                        stderr.contains("line 4, display columns 9-10"),
+                        "{command}: {stderr}"
+                    );
+                    assert!(stderr.contains("continuation cell"), "{command}: {stderr}");
+                    if no_context {
+                        assert!(!stderr.contains(" | "), "{command}: {stderr}");
+                    } else {
+                        assert!(stderr.contains("  3 | "), "{command}: {stderr}");
+                        assert!(stderr.contains(">>"), "{command}: {stderr}");
+                    }
+                } else {
+                    let expected_stdout = if command == "check" {
+                        b"".as_slice()
+                    } else {
+                        "漢\n".as_bytes()
+                    };
+                    assert_eq!(output.status.code(), Some(0), "{command}: {stderr}");
+                    assert_eq!(output.stdout, expected_stdout);
+                    assert!(stderr.is_empty());
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn display_unknown_width_does_not_guess_later_continuation_cells() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-unknown-width-before-grapheme-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let source = format!(
+        "[☕ = 0]\n{}[start]\n{}↓\n[chirp(\"🏴\u{e0067}\u{e0062}漢\")]→[end]",
+        " ".repeat(10),
+        " ".repeat(10),
+    );
+    std::fs::write(&path, source).unwrap();
+    for command in ["check", "run"] {
+        for no_context in [false, true] {
+            let mut process = Command::new(binary);
+            process
+                .arg(command)
+                .arg(&path)
+                .arg("--coordinate-mode")
+                .arg("display")
+                .env_remove("DRUNKSPIDER_UNICODE_DATA");
+            if no_context {
+                process.arg("--no-source-context");
+            }
+            let output = process.output().unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+            assert!(output.stdout.is_empty(), "{command}");
+            assert!(
+                stderr.contains(
+                    ":4:1: error: [raw] \"cannot determine display width for instruction box"
+                ),
+                "{command}: {stderr}"
+            );
+            assert!(
+                stderr.contains("U+1F3F4 U+E0067 U+E0062 U+6F22"),
+                "{command}: {stderr}"
+            );
+            assert!(!stderr.contains("continuation cell"), "{command}: {stderr}");
+            assert!(!stderr.contains("display columns"), "{command}: {stderr}");
+            if no_context {
+                assert!(!stderr.contains(" | "), "{command}: {stderr}");
+            } else {
+                assert!(stderr.contains("  4 | "), "{command}: {stderr}");
+                assert!(stderr.contains(">>"), "{command}: {stderr}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn display_unknown_width_and_independent_connections_report_in_source_order() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-independent-display-diagnostics-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let unknown_box = "[chirp(\"🏴\u{e0067}\u{e0062}\")]";
+    let sources = [
+        (
+            format!(
+                "[☕ = 0]\n[chirp(\"漢\")]→[end]\n{}↑\n{}[start]\n{unknown_box}",
+                " ".repeat(9),
+                " ".repeat(9),
+            ),
+            [
+                (":3:10: error:", "continuation cell"),
+                (":5:1: error:", "cannot determine display width"),
+            ],
+        ),
+        (
+            format!(
+                "[☕ = 0]\n{unknown_box}\n\n[chirp(\"漢\")]→[end]\n{}↑\n{}[start]",
+                " ".repeat(9),
+                " ".repeat(9),
+            ),
+            [
+                (":2:1: error:", "cannot determine display width"),
+                (":5:10: error:", "continuation cell"),
+            ],
+        ),
+    ];
+    for (source, expected_diagnostics) in sources {
+        std::fs::write(&path, source).unwrap();
+        for command in ["check", "run"] {
+            for no_context in [false, true] {
+                let mut process = Command::new(binary);
+                process
+                    .arg(command)
+                    .arg(&path)
+                    .arg("--coordinate-mode")
+                    .arg("display")
+                    .env_remove("DRUNKSPIDER_UNICODE_DATA");
+                if no_context {
+                    process.arg("--no-source-context");
+                }
+                let output = process.output().unwrap();
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+                assert!(output.stdout.is_empty(), "{command}");
+                let mut positions = Vec::new();
+                for (location, detail) in expected_diagnostics {
+                    assert!(stderr.contains(location), "{command}: {stderr}");
+                    assert!(stderr.contains(detail), "{command}: {stderr}");
+                    positions.push(stderr.find(location).unwrap());
+                }
+                assert!(positions[0] < positions[1], "{command}: {stderr}");
+                if no_context {
+                    assert!(!stderr.contains(" | "), "{command}: {stderr}");
+                } else {
+                    for (location, _) in expected_diagnostics {
+                        let source_row = location.split(':').nth(1).unwrap();
+                        assert!(
+                            stderr.contains(&format!("  {source_row} | ")),
+                            "{command}: {stderr}"
+                        );
+                    }
+                    assert!(stderr.contains(">>"), "{command}: {stderr}");
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn display_unknown_width_keeps_unsafe_connections_fail_fast() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-unsafe-independent-display-diagnostics-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let map_prefix = format!(
+        "[☕ = 0]\n[chirp(\"漢\")]→[end]\n{}↑\n{}[start]",
+        " ".repeat(9),
+        " ".repeat(9),
+    );
+    let unknown_box = "[chirp(\"🏴\u{e0067}\u{e0062}\")]";
+    let sources = [
+        format!("{map_prefix}→\n{unknown_box}"),
+        format!("{map_prefix}─\n{unknown_box}"),
+        format!("{map_prefix}\n{unknown_box}→"),
+    ];
+    for source in sources {
+        std::fs::write(&path, source).unwrap();
+        for command in ["check", "run"] {
+            for no_context in [false, true] {
+                let mut process = Command::new(binary);
+                process
+                    .arg(command)
+                    .arg(&path)
+                    .arg("--coordinate-mode")
+                    .arg("display")
+                    .env_remove("DRUNKSPIDER_UNICODE_DATA");
+                if no_context {
+                    process.arg("--no-source-context");
+                }
+                let output = process.output().unwrap();
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+                assert!(output.stdout.is_empty(), "{command}");
+                assert_eq!(stderr.matches("error:").count(), 1, "{command}: {stderr}");
+                assert!(stderr.contains(":5:1: error:"), "{command}: {stderr}");
+                assert!(
+                    stderr.contains("cannot determine display width for instruction box"),
+                    "{command}: {stderr}"
+                );
+                assert!(!stderr.contains("continuation cell"), "{command}: {stderr}");
+                if no_context {
+                    assert!(!stderr.contains(" | "), "{command}: {stderr}");
+                } else {
+                    assert!(stderr.contains("  5 | "), "{command}: {stderr}");
+                    assert!(stderr.contains(">>"), "{command}: {stderr}");
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn bad_unicode_data_stops_display_but_not_legacy() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "drunkspider-unicode-data-{}-{unique}",
+        std::process::id()
+    ));
+    let missing = root.join("missing");
+    let corrupted = root.join("corrupted");
+    let wrong_version = root.join("wrong-version");
+    let read_failure = root.join("not-a-directory");
+    std::fs::create_dir_all(&missing).unwrap();
+    std::fs::create_dir_all(&corrupted).unwrap();
+    std::fs::create_dir_all(&wrong_version).unwrap();
+    std::fs::write(
+        corrupted.join("DerivedCoreProperties-18.0.0.txt"),
+        "not Unicode data\n",
+    )
+    .unwrap();
+    std::fs::write(
+        wrong_version.join("DerivedCoreProperties-17.0.0.txt"),
+        "old Unicode version\n",
+    )
+    .unwrap();
+    std::fs::write(&read_failure, "not a directory\n").unwrap();
+
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let source = fixture("hello.dso");
+    for data_directory in [&missing, &corrupted, &wrong_version, &read_failure] {
+        for command in ["check", "run"] {
+            let display_output = Command::new(binary)
+                .arg(command)
+                .arg(&source)
+                .arg("--coordinate-mode")
+                .arg("display")
+                .env("DRUNKSPIDER_UNICODE_DATA", data_directory)
+                .output()
+                .unwrap();
+            assert_eq!(display_output.status.code(), Some(2));
+            assert!(display_output.stdout.is_empty());
+            assert!(
+                legacy_view(String::from_utf8(display_output.stderr).unwrap())
+                    .contains("cannot load experimental Unicode 18.0 data")
+            );
+
+            for coordinate_arguments in [Vec::<&str>::new(), vec!["--coordinate-mode", "legacy"]] {
+                let legacy_output = Command::new(binary)
+                    .arg(command)
+                    .arg(&source)
+                    .args(coordinate_arguments)
+                    .env("DRUNKSPIDER_UNICODE_DATA", data_directory)
+                    .output()
+                    .unwrap();
+                assert_eq!(legacy_output.status.code(), Some(0));
+                assert_eq!(
+                    legacy_output.stdout,
+                    if command == "run" {
+                        b"Hello, World!\n".as_slice()
+                    } else {
+                        b"".as_slice()
+                    }
+                );
+                assert!(legacy_output.stderr.is_empty());
+            }
+        }
+    }
+
+    for command in ["check", "run"] {
+        let display_output = Command::new(binary)
+            .arg(command)
+            .arg(&source)
+            .arg("--coordinate-mode")
+            .arg("display")
+            .env("DRUNKSPIDER_UNICODE_DATA", "")
+            .output()
+            .unwrap();
+        assert_eq!(display_output.status.code(), Some(2));
+        assert!(display_output.stdout.is_empty());
+        assert!(
+            String::from_utf8(display_output.stderr)
+                .unwrap()
+                .contains("DRUNKSPIDER_UNICODE_DATA must name a non-empty")
+        );
+
+        let legacy_output = Command::new(binary)
+            .arg(command)
+            .arg(&source)
+            .env("DRUNKSPIDER_UNICODE_DATA", "")
+            .output()
+            .unwrap();
+        assert_eq!(legacy_output.status.code(), Some(0));
+        assert_eq!(
+            legacy_output.stdout,
+            if command == "run" {
+                b"Hello, World!\n".as_slice()
+            } else {
+                b"".as_slice()
+            }
+        );
+        assert!(legacy_output.stderr.is_empty());
+    }
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn command_typo_diagnostics() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-command-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("command.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for (content, candidate) in [
+        ("chrip(1)", Some("chirp")),
+        ("chirpp(1)", Some("chirp")),
+        ("chir(1)", Some("chirp")),
+        ("Chirp(1)", Some("chirp")),
+        ("whlie (true)", Some("while")),
+        ("fi(true)", Some("if")),
+        ("strat", Some("start")),
+        ("edn", Some("end")),
+        ("wbe count = 0", Some("web")),
+        (r#"chrip("ok")"#, Some("chirp")),
+        ("  chrip(1)  ", Some("chirp")),
+        ("iff(true)", None),
+        ("chrip(1, 2)", None),
+        ("chrip (1)", None),
+        ("chirp (1)", None),
+        ("strat(1)", None),
+        ("and", None),
+        ("wab count = 0", None),
+        ("ch-rip(1)", None),
+        (r#"chrip("\q")"#, None),
+        ("chrip(99999999999999999999999999999999999)", None),
+    ] {
+        std::fs::write(&path, format!("[☕ = 0]\n[start]→[{content}]→[end]\n")).unwrap();
+        for command in ["check", "run"] {
+            for no_context in [false, true] {
+                let mut process = Command::new(binary);
+                process.arg(command).arg(&path);
+                if no_context {
+                    process.arg("--no-source-context");
+                }
+                let output = process.output().unwrap();
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
+                assert_eq!(output.status.code(), Some(2), "{content}: {stderr}");
+                assert!(output.stdout.is_empty(), "{content}");
+                assert!(stderr.contains("error:"), "{stderr}");
+                if let Some(candidate) = candidate {
+                    let column = 10 + content.len() - content.trim_start_matches(' ').len();
+                    assert!(stderr.contains(&format!(":2:{column}: error:")), "{stderr}");
+                    assert!(
+                        stderr.contains(&format!(
+                            "Guess: this command may be a typo for {candidate}."
+                        )),
+                        "{stderr}"
+                    );
+                } else {
+                    assert!(
+                        !stderr.contains("Guess: this command"),
+                        "{content}: {stderr}"
+                    );
+                }
+            }
+        }
+    }
+    std::fs::write(
+        &path,
+        "[☕ = 0]\n[start]→[strat = 7]→[chirp(strat)]→[end]\n",
+    )
+    .unwrap();
+    for (command, expected) in [("check", ""), ("run", "7\n")] {
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+        assert_eq!(output.stdout, expected.as_bytes());
+        assert!(output.stderr.is_empty());
+    }
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn exit_label_diagnostics() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory =
+        std::env::temp_dir().join(format!("drunkspider-label-{}-{unique}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("label.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for (content, column, hint) in [
+        ("ture", 10, Some("typo for true")),
+        ("fales", 10, Some("typo for false")),
+        (" true", 10, Some("Remove the spaces")),
+        ("true ", 14, Some("Remove the spaces")),
+        (" true ", 10, Some("Remove the spaces")),
+        (" false", 10, Some("Remove the spaces")),
+        ("false ", 15, Some("Remove the spaces")),
+        (" false ", 10, Some("Remove the spaces")),
+        (" ture ", 9, None),
+        ("if(ture)", 9, None),
+        ("trues", 9, None),
+    ] {
+        std::fs::write(&path, format!("[☕ = 0]\n[start]→[{content}]→[end]\n")).unwrap();
+        for command in ["check", "run"] {
+            for no_context in [false, true] {
+                let mut process = Command::new(binary);
+                process.arg(command).arg(&path);
+                if no_context {
+                    process.arg("--no-source-context");
+                }
+                let output = process.output().unwrap();
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
+                assert_eq!(output.status.code(), Some(2), "{content}: {stderr}");
+                assert!(output.stdout.is_empty());
+                assert!(
+                    stderr.contains(&format!(":2:{column}: error:")),
+                    "{content}: {stderr}"
+                );
+                if let Some(hint) = hint {
+                    assert!(stderr.contains(hint), "{content}: {stderr}");
+                } else {
+                    assert!(
+                        !stderr.contains("typo for") && !stderr.contains("Remove the spaces"),
+                        "{stderr}"
+                    );
+                }
+                if no_context {
+                    assert!(!stderr.contains("  2 | "), "{stderr}");
+                }
+            }
+        }
+    }
+    std::fs::write(&path, "[☕ = 0]\n[start]→[chirp(\"漢\")]→[ture]→[end]\n").unwrap();
+    let output = Command::new(binary)
+        .arg("check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(legacy_view(String::from_utf8(output.stderr).unwrap()).contains(":2:23: error:"));
+    for (content, column) in [
+        (" true", 23),
+        ("true ", 27),
+        (" true ", 23),
+        (" false", 23),
+        ("false ", 28),
+        (" false ", 23),
+    ] {
+        std::fs::write(
+            &path,
+            format!("[☕ = 0]\n[start]→[chirp(\"漢\")]→[{content}]→[end]\n"),
+        )
+        .unwrap();
+        for coordinate_mode in ["legacy", "display"] {
+            for command in ["check", "run"] {
+                let output = Command::new(binary)
+                    .arg(command)
+                    .arg(&path)
+                    .arg("--coordinate-mode")
+                    .arg(coordinate_mode)
+                    .env_remove("DRUNKSPIDER_UNICODE_DATA")
+                    .output()
+                    .unwrap();
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
+                assert_eq!(
+                    output.status.code(),
+                    Some(2),
+                    "{content} ({coordinate_mode}): {stderr}"
+                );
+                assert!(output.stdout.is_empty());
+                assert!(
+                    stderr.contains(&format!(":2:{column}: error:")),
+                    "{content} ({coordinate_mode}): {stderr}"
+                );
+                assert!(stderr.contains("Remove the spaces"), "{stderr}");
+            }
+        }
+    }
+    std::fs::write(&path, "[☕ = 0]\n[start]→[ture = 7]→[chirp(ture)]→[end]\n").unwrap();
+    for (command, expected) in [("check", ""), ("run", "7\n")] {
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+        assert_eq!(output.stdout, expected.as_bytes());
+        assert!(output.stderr.is_empty());
+    }
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_warning_output_prevents_execution() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for command in ["check", "run"] {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(fixture("unreachable.dso"))
+            .stderr(Stdio::from(full))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        assert!(output.stdout.is_empty(), "{command}");
+    }
+}
+
+#[test]
+fn no_source_context_for_diagnostics_and_spidercam() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for (command, name, status, message, location) in [
+        (
+            "check",
+            "broken_path.dso",
+            2,
+            "error: broken path",
+            "line 7, column 10",
+        ),
+        (
+            "run",
+            "broken_path.dso",
+            2,
+            "error: broken path",
+            "line 7, column 10",
+        ),
+        (
+            "check",
+            "unreachable.dso",
+            0,
+            "warning: unreachable box",
+            "line 5, column 1",
+        ),
+        (
+            "run",
+            "unreachable.dso",
+            0,
+            "warning: unreachable box",
+            "line 5, column 1",
+        ),
+        (
+            "run",
+            "missing_variable.dso",
+            1,
+            "error: undefined variable: count",
+            "line 5, column 9",
+        ),
+    ] {
+        let path = fixture(name);
+        for before in [false, true] {
+            let mut process = Command::new(binary);
+            process.arg(command);
+            if before {
+                process.arg("--no-source-context");
+            }
+            process.arg(&path);
+            if !before {
+                process.arg("--no-source-context");
+            }
+            let result = process.output().unwrap();
+            let stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
+            assert_eq!(
+                result.status.code(),
+                Some(status),
+                "{command} {name}: {stderr}"
+            );
+            let expected_stdout = if command == "run" && name == "unreachable.dso" {
+                b"On the path!\n".as_slice()
+            } else {
+                b"".as_slice()
+            };
+            assert_eq!(result.stdout, expected_stdout, "{command} {name}");
+            assert!(stderr.contains(message), "{stderr}");
+            assert!(stderr.contains(location), "{stderr}");
+            assert!(stderr.contains("hint:"), "{stderr}");
+            assert!(
+                !stderr
+                    .lines()
+                    .any(|line| line.starts_with("  ") && line.contains(" | ")),
+                "{stderr}"
+            );
+            assert!(!stderr.contains(">>"), "{stderr}");
+        }
+    }
+    let duplicate = Command::new(binary)
+        .arg("check")
+        .arg(fixture("hello.dso"))
+        .args(["--no-source-context", "--no-source-context"])
+        .output()
+        .unwrap();
+    assert_eq!(duplicate.status.code(), Some(2));
+    assert!(
+        legacy_view(String::from_utf8(duplicate.stderr).unwrap())
+            .contains("may only be specified once")
+    );
+    let observed = Command::new(binary)
+        .arg("run")
+        .arg(fixture("hello.dso"))
+        .args(["--spidercam", "--no-source-context"])
+        .output()
+        .unwrap();
+    assert_eq!(observed.status.code(), Some(0));
+    let stderr = legacy_view(String::from_utf8(observed.stderr).unwrap());
+    assert!(stderr.contains("[SpiderCam"));
+    assert!(stderr.contains("[start]"));
 }
 
 #[test]
@@ -82,9 +1593,289 @@ fn unsupported_map_character_diagnostics_show_position_and_representation() {
             let result = with_input(&args, "\n");
             assert_eq!(result.status.code(), Some(2), "{character:?} {args:?}");
             assert!(result.stdout.is_empty(), "{character:?} {args:?}");
-            assert_eq!(result.stderr, expected.as_bytes(), "{character:?} {args:?}");
+            assert_eq!(
+                legacy_view(String::from_utf8(result.stderr).unwrap()),
+                expected,
+                "{character:?} {args:?}"
+            );
         }
     }
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn combining_marks_do_not_extend_syntax_tokens() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-syntax-combining-mark-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("invalid.dso");
+    let name = path.to_str().unwrap();
+    let cases = [
+        (
+            "[\u{301}start]→[chirp(\"ok\")]→[end]",
+            1,
+            "unsupported or invalid box",
+        ),
+        (
+            "[start]\u{301}→[chirp(\"ok\")]→[end]",
+            8,
+            "unsupported map character",
+        ),
+        (
+            "[start]→[value=\u{301}1]→[chirp(\"ok\")]→[end]",
+            9,
+            "unsupported or invalid box",
+        ),
+        (
+            "[start]→\u{301}[chirp(\"ok\")]→[end]",
+            9,
+            "unsupported map character",
+        ),
+        (
+            "[start]→[chirp(\"漢\")]\u{301}→[end]",
+            21,
+            "unsupported map character",
+        ),
+    ];
+    for (source, column, message) in cases {
+        std::fs::write(&path, format!("[☕ = 10]\n{source}\n")).unwrap();
+        for coordinate_mode in ["legacy", "display"] {
+            let result = with_input(&["check", name, "--coordinate-mode", coordinate_mode], "\n");
+            let stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
+            assert_eq!(result.status.code(), Some(2), "{source}: {stderr}");
+            assert!(result.stdout.is_empty(), "{source}");
+            assert!(stderr.contains(&format!(":2:{column}: error:")), "{stderr}");
+            assert!(stderr.contains(message), "{stderr}");
+        }
+    }
+
+    std::fs::write(&path, "[☕ = 10]\n[start]→[chirp(\"\u{301}ok\")]→[end]\n").unwrap();
+    for coordinate_mode in ["legacy", "display"] {
+        let result = with_input(&["check", name, "--coordinate-mode", coordinate_mode], "\n");
+        assert_eq!(
+            result.status.code(),
+            Some(0),
+            "{coordinate_mode}: {:?}",
+            result.stderr
+        );
+        assert!(result.stdout.is_empty());
+        assert!(result.stderr.is_empty());
+    }
+
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn variation_selectors_do_not_extend_syntax_tokens() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-syntax-variation-selector-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("syntax.dso");
+    let name = path.to_str().unwrap();
+    let base_map = "[start]→[🕸 count = 0]→[chirp(count)]→[end]";
+    let cases = [
+        (
+            format!("[☕︎ = 10]\n{base_map}\n"),
+            "expected [☕ = integer] declaration",
+        ),
+        (
+            format!("[☕️ = 10]\n{base_map}\n"),
+            "expected [☕ = integer] declaration",
+        ),
+        (
+            "[☕ = 10]\n[start]→[🕸︎ count = 0]→[chirp(count)]→[end]\n".to_owned(),
+            "unsupported or invalid box",
+        ),
+        (
+            "[☕ = 10]\n[start]→[🕸️ count = 0]→[chirp(count)]→[end]\n".to_owned(),
+            "unsupported or invalid box",
+        ),
+    ];
+    for coordinate_mode in ["legacy", "display"] {
+        std::fs::write(&path, format!("[☕ = 10]\n{base_map}\n")).unwrap();
+        let valid = with_input(&["check", name, "--coordinate-mode", coordinate_mode], "\n");
+        assert_eq!(
+            valid.status.code(),
+            Some(0),
+            "{coordinate_mode}: {:?}",
+            valid.stderr
+        );
+        assert!(valid.stdout.is_empty());
+        assert!(valid.stderr.is_empty());
+
+        for (source, message) in &cases {
+            std::fs::write(&path, source).unwrap();
+            let result = with_input(&["check", name, "--coordinate-mode", coordinate_mode], "\n");
+            let stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
+            assert_eq!(result.status.code(), Some(2), "{source}: {stderr}");
+            assert!(result.stdout.is_empty(), "{source}");
+            assert!(stderr.contains(message), "{source}: {stderr}");
+        }
+    }
+
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn display_road_variation_selector_reports_combined_reasons() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-road-variation-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("road-variation.dso");
+    let name = path.to_str().unwrap();
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+
+    for arrow in ['→', '←', '↓', '↑'] {
+        for selector in ['\u{fe0e}', '\u{fe0f}'] {
+            let points = format!("U+{:04X} U+{:04X}", arrow as u32, selector as u32);
+            let line = format!("[start]{arrow}{selector}[chirp(\"ok\")]→[end]");
+            std::fs::write(&path, format!("[☕ = 0]\n{line}\n")).unwrap();
+            for command in ["check", "run"] {
+                for no_context in [false, true] {
+                    let mut process = Command::new(binary);
+                    process
+                        .arg(command)
+                        .arg(name)
+                        .arg("--coordinate-mode")
+                        .arg("display")
+                        .env_remove("DRUNKSPIDER_UNICODE_DATA");
+                    if no_context {
+                        process.arg("--no-source-context");
+                    }
+                    let output = process.output().unwrap();
+                    let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
+                    assert_eq!(
+                        output.status.code(),
+                        Some(2),
+                        "{arrow}{selector} {command}: {stderr}"
+                    );
+                    assert!(output.stdout.is_empty(), "{arrow}{selector} {command}");
+                    assert!(
+                        stderr.contains(":2:8: error:"),
+                        "{arrow}{selector} {command}: {stderr}"
+                    );
+                    let message = format!(
+                        "road symbols must be standalone grapheme clusters; display column 8; \
+                         sequence {points}; undefined variation {points}"
+                    );
+                    assert!(
+                        stderr.contains(&message),
+                        "{arrow}{selector} {command}: {stderr}"
+                    );
+                    assert!(
+                        stderr
+                            .contains("Use a standalone road symbol without a variation selector."),
+                        "{arrow}{selector} {command}: {stderr}"
+                    );
+                    if no_context {
+                        assert!(!stderr.contains("  2 |"), "{arrow}{selector}: {stderr}");
+                        assert!(!stderr.contains(">>"), "{arrow}{selector}: {stderr}");
+                    } else {
+                        assert!(
+                            stderr.contains(&format!(">>{arrow}<<{selector}")),
+                            "{arrow}{selector}: {stderr}"
+                        );
+                    }
+                }
+            }
+
+            let legacy = Command::new(binary)
+                .arg("check")
+                .arg(name)
+                .arg("--coordinate-mode")
+                .arg("legacy")
+                .env_remove("DRUNKSPIDER_UNICODE_DATA")
+                .output()
+                .unwrap();
+            let stderr = legacy_view(String::from_utf8(legacy.stderr).unwrap());
+            assert_eq!(legacy.status.code(), Some(2), "{arrow}{selector}: {stderr}");
+            assert!(stderr.contains("unsupported map character"), "{stderr}");
+            assert!(
+                !stderr.contains("road symbols must be standalone"),
+                "{stderr}"
+            );
+        }
+    }
+
+    let wide_line = "[start]→[chirp(\"漢\")]→\u{fe0f}[chirp(\"ok\")]→[end]";
+    std::fs::write(&path, format!("[☕ = 0]\n{wide_line}\n")).unwrap();
+    for no_context in [false, true] {
+        let mut process = Command::new(binary);
+        process
+            .arg("check")
+            .arg(name)
+            .arg("--coordinate-mode")
+            .arg("display")
+            .env_remove("DRUNKSPIDER_UNICODE_DATA");
+        if no_context {
+            process.arg("--no-source-context");
+        }
+        let output = process.output().unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains(":2:21: error:"), "{stderr}");
+        assert!(stderr.contains("display column 22"), "{stderr}");
+        assert!(stderr.contains("sequence U+2192 U+FE0F"), "{stderr}");
+        if no_context {
+            assert!(!stderr.contains("  2 |"), "{stderr}");
+        }
+    }
+
+    let string_line = "[start]→[chirp(\"↓\u{fe0f}\")]→[end]";
+    std::fs::write(&path, format!("[☕ = 0]\n{string_line}\n")).unwrap();
+    let legacy = Command::new(binary)
+        .arg("check")
+        .arg(name)
+        .arg("--coordinate-mode")
+        .arg("legacy")
+        .env_remove("DRUNKSPIDER_UNICODE_DATA")
+        .output()
+        .unwrap();
+    assert_eq!(legacy.status.code(), Some(0), "{:?}", legacy.stderr);
+    let display = Command::new(binary)
+        .arg("check")
+        .arg(name)
+        .arg("--coordinate-mode")
+        .arg("display")
+        .env_remove("DRUNKSPIDER_UNICODE_DATA")
+        .output()
+        .unwrap();
+    let stderr = legacy_view(String::from_utf8(display.stderr).unwrap());
+    assert_eq!(display.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("cannot determine display width"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("undefined variation U+2193 U+FE0F"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("road symbols must be standalone"),
+        "{stderr}"
+    );
+
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(directory).unwrap();
 }
@@ -121,16 +1912,363 @@ fn malformed_utf8_source_reports_first_invalid_byte_before_execution() {
                 let context = format!("prefix={prefix:?} invalid={invalid:?} {args:?}");
                 assert_eq!(output.status.code(), Some(2), "{context}");
                 assert!(output.stdout.is_empty(), "{context}");
-                assert_eq!(
-                    output.stderr,
-                    format!("{name}: invalid UTF-8 at byte {}\n", prefix.len() + 1).as_bytes(),
-                    "{context}"
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
+                assert!(
+                    stderr.contains(&format!("invalid UTF-8 at byte {}", prefix.len() + 1)),
+                    "{context}: {stderr}"
+                );
+                assert!(
+                    stderr.contains("line ") && stderr.contains("byte-column "),
+                    "{context}: {stderr}"
                 );
             }
         }
     }
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn missing_final_newline_is_accepted_and_eof_diagnostics_match() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory =
+        std::env::temp_dir().join(format!("drunkspider-eof-{}-{unique}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+
+    for source in [
+        "[☕ = 0]
+[start]→[chirp(\"done\")]→[end]",
+        "[☕ = 0]
+[start]→[chirp(\"done\")]→[end]
+",
+    ] {
+        std::fs::write(&path, source).unwrap();
+        for command in ["check", "run"] {
+            let output = Command::new(binary)
+                .arg(command)
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(0), "{source:?} {command}");
+            assert!(
+                output.stderr.is_empty(),
+                "{source:?} {command}: {:?}",
+                output.stderr
+            );
+            assert_eq!(
+                output.stdout,
+                if command == "run" {
+                    b"done\n".as_slice()
+                } else {
+                    b"".as_slice()
+                },
+                "{source:?} {command}"
+            );
+        }
+    }
+
+    let long_eof_source = format!("[☕ = 0]\n[start]{}[", " ".repeat(600));
+    let long_unicode_eof_source = format!("[☕ = 0]\n[start]→[chirp(\"{}", "漢".repeat(200));
+    for source in [
+        "[☕ = 0]",
+        "[☕ = 0]
+",
+        "[☕ = 0]
+[start]→[chirp(1",
+        "[☕ = 0]
+[start]→[",
+        "[☕ = 0]
+[start]→[
+",
+        long_eof_source.as_str(),
+        long_unicode_eof_source.as_str(),
+    ] {
+        std::fs::write(&path, source).unwrap();
+        for command in ["check", "run"] {
+            for no_source_context in [false, true] {
+                let mut process = Command::new(binary);
+                process.arg(command).arg(&path);
+                if no_source_context {
+                    process.arg("--no-source-context");
+                }
+                let output = process.output().unwrap();
+                assert_eq!(
+                    output.status.code(),
+                    Some(2),
+                    "{source:?} {command} no_source_context={no_source_context}"
+                );
+                assert!(
+                    output.stdout.is_empty(),
+                    "{source:?} {command} no_source_context={no_source_context}"
+                );
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
+                assert!(
+                    !stderr.is_empty(),
+                    "{source:?} {command} no_source_context={no_source_context}"
+                );
+                if source.contains("[start]→[") {
+                    let source_line = source.lines().nth(1).unwrap();
+                    let column = source_line.chars().count() + 1;
+                    assert!(
+                        stderr.contains(&format!(":2:{column}: error:")),
+                        "{source:?}: {stderr}"
+                    );
+                    if no_source_context {
+                        assert!(!stderr.contains("  2 | "), "{source:?}: {stderr}");
+                        assert!(!stderr.contains(">><<"), "{source:?}: {stderr}");
+                        assert!(
+                            !stderr.contains("source context omitted"),
+                            "{source:?}: {stderr}"
+                        );
+                    } else {
+                        if source_line.len() > 512 && source_line.is_ascii() {
+                            let marked = stderr
+                                .split("  2 | ")
+                                .nth(1)
+                                .unwrap()
+                                .lines()
+                                .next()
+                                .unwrap();
+                            assert!(marked.len() <= 512, "{source:?}: {marked:?}");
+                            assert!(marked.contains(">><<"), "{source:?}: {marked:?}");
+                            assert!(
+                                marked.contains("[truncated: left]"),
+                                "{source:?}: {marked:?}"
+                            );
+                        } else if source_line.len() > 512 {
+                            assert!(
+                                stderr.contains(
+                                    "source context omitted: cannot safely bound this line"
+                                ),
+                                "{source:?}: {stderr}"
+                            );
+                            assert!(!stderr.contains("  2 | "), "{source:?}: {stderr}");
+                            assert!(!stderr.contains(">><<"), "{source:?}: {stderr}");
+                        } else {
+                            assert!(
+                                stderr.contains(&format!("  2 | {source_line}>><<")),
+                                "{source:?}: {stderr}"
+                            );
+                        }
+                    }
+                } else if source.len() > 512 {
+                    let source_line = source.lines().nth(1).unwrap();
+                    let column = source_line.chars().count() + 1;
+                    assert!(
+                        stderr.contains(&format!(":2:{column}: error:")),
+                        "{source:?}: {stderr}"
+                    );
+                    if no_source_context {
+                        assert!(!stderr.contains("  2 | "), "{source:?}: {stderr}");
+                        assert!(!stderr.contains(">><<"), "{source:?}: {stderr}");
+                    } else {
+                        let marked = stderr
+                            .split("  2 | ")
+                            .nth(1)
+                            .unwrap()
+                            .lines()
+                            .next()
+                            .unwrap();
+                        assert!(marked.len() <= 512, "{source:?}: {marked:?}");
+                        assert!(marked.contains(">><<"), "{source:?}: {marked:?}");
+                        assert!(
+                            marked.contains("[truncated: left]"),
+                            "{source:?}: {marked:?}"
+                        );
+                        assert!(
+                            marked.ends_with(" [truncated: left]"),
+                            "{source:?}: {marked:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn long_combining_cluster_in_context_is_safely_omitted() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-long-combining-context-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let cluster = format!("e{}", "\u{0301}".repeat(300));
+    let source = format!("[☕ = 0]\n[bogus(\"{cluster}\")]\n");
+    assert!(source.lines().nth(1).unwrap().len() > 512);
+    std::fs::write(&path, source).unwrap();
+
+    for command in ["check", "run"] {
+        for no_source_context in [false, true] {
+            let mut process = Command::new(binary);
+            process
+                .arg(command)
+                .arg(&path)
+                .arg("--coordinate-mode")
+                .arg("display")
+                .env_remove("DRUNKSPIDER_UNICODE_DATA");
+            if no_source_context {
+                process.arg("--no-source-context");
+            }
+            let output = process.output().unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
+            assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+            assert!(output.stdout.is_empty(), "{command}");
+            assert!(stderr.contains(":2:1: error:"), "{command}: {stderr}");
+            assert!(
+                stderr.contains("unsupported or invalid box"),
+                "{command}: {stderr}"
+            );
+            assert!(
+                stderr.contains("location: line 2, column 1"),
+                "{command}: {stderr}"
+            );
+            assert!(!stderr.contains("  2 | "), "{command}: {stderr}");
+            assert!(!stderr.contains(">>"), "{command}: {stderr}");
+            if no_source_context {
+                assert!(
+                    !stderr.contains("source context omitted"),
+                    "{command}: {stderr}"
+                );
+            } else {
+                assert!(
+                    stderr.contains("source context omitted: cannot safely bound this line"),
+                    "{command}: {stderr}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn diagnostic_cli_maximizes_total_context_before_balancing() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-context-priority-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let source = format!("[☕ = 0]\n{}X{}\n", " ".repeat(300), " ".repeat(300));
+    std::fs::write(&path, source).unwrap();
+    let expected = format!(
+        "  2 | [raw] \"{}>>X<<{} [truncated: left]\"",
+        " ".repeat(181),
+        " ".repeat(300)
+    );
+
+    for command in ["check", "run"] {
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(&path)
+            .arg("--coordinate-mode")
+            .arg("display")
+            .env_remove("DRUNKSPIDER_UNICODE_DATA")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{command}: {stderr}");
+        assert!(output.stdout.is_empty(), "{command}");
+        assert!(stderr.contains(":2:301: error:"), "{command}: {stderr}");
+        assert!(
+            stderr.lines().any(|line| line == expected),
+            "{command}: {stderr}"
+        );
+        assert_eq!(
+            expected.split_once(" | ").unwrap().1.len(),
+            512,
+            "{command}"
+        );
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn bom_and_line_ending_normalization_match_python() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-newlines-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+
+    let mut bom_crlf = vec![0xEF, 0xBB, 0xBF];
+    bom_crlf.extend_from_slice("[☕ = 0]".as_bytes());
+    bom_crlf.extend_from_slice(&[0x0D, 0x0A]);
+    bom_crlf.extend_from_slice("[start]→[end]".as_bytes());
+    bom_crlf.extend_from_slice(&[0x0D, 0x0A]);
+    std::fs::write(&path, bom_crlf).unwrap();
+    for command in ["check", "run"] {
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert!(output.stderr.is_empty());
+    }
+
+    for (source, expected) in [
+        (
+            "[☕ = 0]\r[start]→[end]".as_bytes().to_vec(),
+            "unsupported control character U+000D",
+        ),
+        (
+            "[☕ = 0]\r\n\u{feff}[start]→[end]".as_bytes().to_vec(),
+            "prohibited character U+FEFF",
+        ),
+        (
+            "\u{feff}[☕ = 0]\r[start]→[end]".as_bytes().to_vec(),
+            "unsupported control character U+000D",
+        ),
+        (
+            "\u{feff}[☕ = 0]\r\r\n[start]→[end]".as_bytes().to_vec(),
+            "unsupported control character U+000D",
+        ),
+        (
+            "\u{feff}\u{feff}[☕ = 0]\n[start]→[end]"
+                .as_bytes()
+                .to_vec(),
+            "prohibited character U+FEFF",
+        ),
+    ] {
+        std::fs::write(&path, source).unwrap();
+        let output = Command::new(binary)
+            .arg("check")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            legacy_view(String::from_utf8(output.stderr).unwrap()).contains(expected),
+            "missing {expected}"
+        );
+    }
+
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -206,10 +2344,13 @@ fn source_errors_match_python_diagnostics() {
                 let output = process.output().unwrap();
                 assert_eq!(output.status.code(), Some(2), "{message}");
                 assert!(output.stdout.is_empty(), "{message}");
-                assert_eq!(
-                    String::from_utf8(output.stderr).unwrap(),
-                    format!("{}: {message}\n", path.display())
-                );
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
+                if message.starts_with("invalid UTF-8 at byte ") {
+                    assert!(stderr.contains(message), "{}", stderr);
+                    assert!(stderr.contains("line 1, byte-column "), "{}", stderr);
+                } else {
+                    assert_eq!(stderr, format!("{}: {message}\n", path.display()));
+                }
             }
         }
     }
@@ -251,7 +2392,7 @@ fn file_read_errors_report_path_and_cause_without_executing() {
             assert_eq!(output.status.code(), Some(2), "{command} {flags:?}");
             assert!(output.stdout.is_empty(), "{command} {flags:?}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{command} {flags:?}"
             );
@@ -276,7 +2417,7 @@ fn relative_source_path_is_preserved_in_diagnostics() {
             .unwrap();
         assert_eq!(output.status.code(), Some(status), "{path}");
         assert_eq!(output.stdout, stdout.as_bytes(), "{path}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.starts_with(&format!("{path}:")), "{stderr}");
         assert!(stderr.contains(diagnostic), "{stderr}");
     }
@@ -333,7 +2474,7 @@ fn map_character_and_inline_comment_diagnostics_include_exact_location() {
             assert_eq!(output.status.code(), Some(2), "{name} {command} {flags:?}");
             assert!(output.stdout.is_empty(), "{name}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{name}"
             );
@@ -342,22 +2483,41 @@ fn map_character_and_inline_comment_diagnostics_include_exact_location() {
 }
 
 #[test]
-fn malformed_box_reports_opening_bracket_without_execution() {
+fn malformed_box_reports_eof_for_incomplete_boxes_and_opener_for_nested_boxes() {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    for (name, column, marked) in [
+    for (name, column, marked, incomplete_at_eof) in [
         (
             "box_unclosed.dso",
             22,
             "[start]→[chirp(\"線\")]→>>[<<chirp(0)→[end]",
+            true,
         ),
         (
             "box_unclosed_quote.dso",
             9,
             "[start]→>>[<<chirp(\"not closed)]→[end]",
+            true,
         ),
-        ("box_nested.dso", 9, "[start]→>>[<<web x = 1[2]]→[end]"),
+        (
+            "box_nested.dso",
+            9,
+            "[start]→>>[<<web x = 1[2]]→[end]",
+            false,
+        ),
     ] {
         let path = base.join(name);
+        let source = std::fs::read_to_string(&path).unwrap();
+        let source_line = source.lines().nth(1).unwrap();
+        let column = if incomplete_at_eof {
+            source_line.chars().count() + 1
+        } else {
+            column
+        };
+        let marked = if incomplete_at_eof {
+            format!("{source_line}>><<")
+        } else {
+            marked.to_owned()
+        };
         let expected = format!(
             "{}:2:{column}: error: expected an instruction box\n  location: line 2, column {column} (code-point offset, not display cells)\n  2 | {marked}\n  hint: Check matching brackets and string quotes.\n",
             path.display()
@@ -379,7 +2539,7 @@ fn malformed_box_reports_opening_bracket_without_execution() {
             assert_eq!(output.status.code(), Some(2), "{name}");
             assert!(output.stdout.is_empty(), "{name}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{name}"
             );
@@ -398,25 +2558,27 @@ fn malformed_box_reports_opening_bracket_without_execution() {
 #[test]
 fn unknown_instruction_and_padded_label_report_box_syntax() {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    for (name, row, column, marked, message) in [
+    for (name, row, column, marked, message, hint) in [
         (
             "box_unknown.dso",
             2,
-            22,
-            "[start]→[chirp(\"線\")]→>>[<<chirpp(1)]→[end]",
+            23,
+            "[start]→[chirp(\"線\")]→[>>c<<hirpp(1)]→[end]",
             "unsupported or invalid box [chirpp(1)]",
+            "Guess: this command may be a typo for chirp.",
         ),
         (
             "box_padded_label.dso",
             3,
-            3,
-            "  >>[<< true ]",
+            4,
+            "  [>> <<true ]",
             "exit labels cannot contain padding spaces",
+            "Remove the spaces around the exit label.",
         ),
     ] {
         let path = base.join(name);
         let expected = format!(
-            "{}:{row}:{column}: error: {message}\n  location: line {row}, column {column} (code-point offset, not display cells)\n  {row} | {marked}\n  hint: Check the box syntax and the prototype's supported instructions.\n",
+            "{}:{row}:{column}: error: {message}\n  location: line {row}, column {column} (code-point offset, not display cells)\n  {row} | {marked}\n  hint: {hint}\n",
             path.display()
         );
         for (command, flags) in [
@@ -436,7 +2598,7 @@ fn unknown_instruction_and_padded_label_report_box_syntax() {
             assert_eq!(output.status.code(), Some(2), "{name}");
             assert!(output.stdout.is_empty(), "{name}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{name}"
             );
@@ -498,7 +2660,7 @@ fn malformed_instruction_boxes_report_python_syntax_error() {
             assert_eq!(output.status.code(), Some(2), "{body}");
             assert!(output.stdout.is_empty(), "{body}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{body}"
             );
@@ -590,7 +2752,7 @@ fn oversized_instruction_integers_report_box_location_and_respect_syntax() {
             assert_eq!(output.status.code(), Some(2), "{body}");
             assert!(output.stdout.is_empty(), "{body}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{body}"
             );
@@ -681,7 +2843,7 @@ fn duplicate_exits_are_validated_after_all_paths_are_traced() {
             assert_eq!(output.status.code(), Some(2), "{source}");
             assert!(output.stdout.is_empty(), "{source}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{source}"
             );
@@ -726,7 +2888,10 @@ fn duplicate_exits_preserve_reachability_warnings_and_other_errors() {
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
-        assert_eq!(String::from_utf8(output.stderr).unwrap(), expected);
+        assert_eq!(
+            legacy_view(String::from_utf8(output.stderr).unwrap()),
+            expected
+        );
     }
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(directory).unwrap();
@@ -839,7 +3004,7 @@ fn branch_path_errors_report_python_locations_and_hints() {
             assert_eq!(output.status.code(), Some(2), "{marked_source}");
             assert!(output.stdout.is_empty(), "{marked_source}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{marked_source}"
             );
@@ -908,7 +3073,7 @@ fn invalid_branch_conditions_report_box_and_reason() {
             assert_eq!(output.status.code(), Some(2), "{body}");
             assert!(output.stdout.is_empty(), "{body}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{body}"
             );
@@ -969,7 +3134,7 @@ fn unicode_alignment_errors_report_exact_position_and_hint() {
             assert_eq!(output.status.code(), Some(2), "{name}");
             assert!(output.stdout.is_empty(), "{name}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{name}"
             );
@@ -1034,7 +3199,11 @@ fn arrow_target_errors_point_to_arrow_before_execution() {
                 .unwrap();
             assert_eq!(output.status.code(), Some(2), "{map}");
             assert!(output.stdout.is_empty(), "{map}");
-            assert_eq!(String::from_utf8(output.stderr).unwrap(), expected, "{map}");
+            assert_eq!(
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
+                expected,
+                "{map}"
+            );
         }
     }
     std::fs::remove_file(path).unwrap();
@@ -1092,7 +3261,7 @@ fn broken_wire_diagnostics_show_positions_and_tracing_hints() {
                 .arg(command).arg(&path).args(flags).output().unwrap();
             assert_eq!(output.status.code(), Some(2), "{map}");
             assert!(output.stdout.is_empty(), "{map}");
-            assert_eq!(String::from_utf8(output.stderr).unwrap(), expected, "{map}");
+            assert_eq!(legacy_view(String::from_utf8(output.stderr).unwrap()), expected, "{map}");
         }
     }
     std::fs::remove_file(path).unwrap();
@@ -1236,7 +3405,7 @@ fn invalid_string_escapes_report_box_location_and_reason() {
             assert_eq!(output.status.code(), Some(2), "{body}");
             assert!(output.stdout.is_empty(), "{body}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{body}"
             );
@@ -1301,7 +3470,7 @@ fn runtime_diagnostics_show_source_position_and_hint() {
             let output = command.output().unwrap();
             assert_eq!(output.status.code(), Some(1), "{name}");
             assert_eq!(output.stdout, stdout.as_bytes(), "{name}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             assert!(
                 stderr.contains(&format!(
                     "{}:{row}:{column}: error: {message}",
@@ -1405,9 +3574,7 @@ fn abbreviated_options_work_and_ambiguous_options_fail() {
     assert_eq!(abbreviated_help.stderr, full_help.stderr);
     for args in [
         vec!["--spider", "run", path],
-        vec!["--s", "--help"],
-        vec!["--spidercam-s=bad", "--help"],
-        vec!["--he=bad", "--help"],
+        vec!["--s"],
         vec!["--strict", "--str", "run", path],
     ] {
         let output = with_input(&args, "");
@@ -1424,7 +3591,6 @@ fn invalid_command_reports_typo_and_valid_choices() {
     for args in [
         vec!["chek"],
         vec!["chek", path],
-        vec!["chek", "--help"],
         vec!["--strict-unreachable", "chek", path],
         vec!["--", "chek", path],
     ] {
@@ -1432,8 +3598,8 @@ fn invalid_command_reports_typo_and_valid_choices() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
         assert_eq!(
-            String::from_utf8(output.stderr).unwrap(),
-            "invalid command \"chek\"; choose run or check\n",
+            legacy_view(String::from_utf8(output.stderr).unwrap()),
+            "invalid command \"chek\"; choose run, check, or map\n",
             "{args:?}"
         );
     }
@@ -1513,6 +3679,96 @@ fn options_before_command_match_existing_option_placements() {
 }
 
 #[test]
+fn cli_version_is_standalone_and_reports_both_versions() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let output = Command::new(binary).arg("--version").output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        legacy_view(String::from_utf8(output.stdout).unwrap()),
+        "DrunkSpider 0.3.0\ndisplay Unicode 18.0.0 (experimental)\n",
+    );
+
+    for arguments in [vec!["--version", "check"], vec!["--version=bad"]] {
+        let output = Command::new(binary).args(arguments).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(!output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn cli_help_precedes_other_invalid_arguments() {
+    for args in [
+        vec!["chek", "--help"],
+        vec!["--not-a-real-option", "--help"],
+        vec!["run", "--spidercam=bad", "--help"],
+        vec!["--s", "--help"],
+        vec!["--spidercam-s=bad", "--help"],
+        vec!["--he=bad", "--help"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert!(output.stderr.is_empty(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("usage:"),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn cli_version_conflicts_with_help_in_either_order() {
+    for args in [vec!["--version", "--help"], vec!["--help", "--version"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("--version must be specified alone"),
+            "{args:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_escapes_non_utf8_source_filename_bytes() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-invalid-utf8-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join(std::ffi::OsString::from_vec(
+        b"caf\xc3\xa9-\xff\xe2\x82".to_vec(),
+    ));
+    let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
+        .arg("check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let expected_path = format!("[escaped] \"{}/café-\\xFF\\xE2\\x82\"", directory.display());
+    assert!(
+        stderr.starts_with(&format!("cannot read {expected_path}: ")),
+        "{stderr}"
+    );
+    assert!(!stderr.contains('�'), "{stderr}");
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
 fn cli_help_describes_commands_and_options_without_opening_source() {
     let path = fixture("nonexistent-help-test.dso");
     for args in [
@@ -1529,7 +3785,7 @@ fn cli_help_describes_commands_and_options_without_opening_source() {
             .unwrap();
         assert_eq!(output.status.code(), Some(0), "{args:?}");
         assert!(output.stderr.is_empty(), "{args:?}");
-        let help = String::from_utf8(output.stdout).unwrap();
+        let help = legacy_view(String::from_utf8(output.stdout).unwrap());
         for expected in [
             "usage:",
             "run",
@@ -1537,9 +3793,13 @@ fn cli_help_describes_commands_and_options_without_opening_source() {
             "FILE",
             "-h",
             "--help",
+            "--version",
             "--spidercam",
             "--spidercam-step",
             "--strict-unreachable",
+            "Unicode 18.0.0",
+            "limited grapheme support",
+            "clusters are errors",
         ] {
             assert!(
                 help.contains(expected),
@@ -1547,9 +3807,9 @@ fn cli_help_describes_commands_and_options_without_opening_source() {
             );
         }
         for args in [
-            &["invalid", "--help"][..],
-            &["run", "--spidercam=bad", "--help"][..],
-            &["run", "--strict-unreachable=bad", "-h"][..],
+            &["invalid"][..],
+            &["run", "--spidercam=bad"][..],
+            &["run", "--strict-unreachable=bad"][..],
         ] {
             let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
                 .args(args)
@@ -1575,7 +3835,7 @@ fn cli_help_output_failure_is_reported() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
     assert!(stderr.starts_with("help output failed; some output may already have been written: "));
     assert!(stderr.contains("No space left on device"));
 }
@@ -1608,7 +3868,7 @@ fn negative_ascii_numeric_prefixes_are_source_names() {
             }
             let output = process.output().unwrap();
             let context = format!("{name}, {command}, {flag:?}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             if command == "check" {
                 assert_eq!(output.status.code(), Some(0), "{context}: {stderr}");
                 assert!(output.stdout.is_empty(), "{context}");
@@ -1637,7 +3897,8 @@ fn negative_ascii_numeric_prefixes_are_source_names() {
         assert_eq!(output.status.code(), Some(2), "{name}");
         assert!(output.stdout.is_empty(), "{name}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("unrecognized option"),
+            legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+                .contains("unrecognized option"),
             "{name}"
         );
     }
@@ -1655,12 +3916,22 @@ fn end_of_options_allows_dash_prefixed_source_names() {
         std::process::id()
     ));
     std::fs::create_dir(&directory).unwrap();
-    for name in ["-source.dso", "--spidercam", "--", "--help", "-h", "--str"] {
+    for name in [
+        "-source.dso",
+        "--spidercam",
+        "--",
+        "--help",
+        "--version",
+        "-h",
+        "--str",
+    ] {
         std::fs::copy(fixture("hello.dso"), directory.join(name)).unwrap();
     }
     for (args, expected) in [
         (&["check", "--", "-source.dso"][..], ""),
+        (&["check", "--", "--version"][..], ""),
         (&["run", "--", "-source.dso"][..], "Hello, World!\n"),
+        (&["run", "--", "--version"][..], "Hello, World!\n"),
         (&["--", "run", "-source.dso"][..], "Hello, World!\n"),
         (
             &["run", "--strict-unreachable", "--", "--spidercam"][..],
@@ -1681,7 +3952,7 @@ fn end_of_options_allows_dash_prefixed_source_names() {
             output.status.code(),
             Some(0),
             "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
         );
         assert_eq!(output.stdout, expected.as_bytes(), "{args:?}");
         assert!(output.stderr.is_empty(), "{args:?}");
@@ -1707,11 +3978,15 @@ fn end_of_options_allows_dash_prefixed_source_names() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, b"Hello, World!\n");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("[SpiderCam step=1"));
+    assert!(
+        legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+            .contains("[SpiderCam step=1")
+    );
     std::fs::remove_file(directory.join("-source.dso")).unwrap();
     std::fs::remove_file(directory.join("--spidercam")).unwrap();
     std::fs::remove_file(directory.join("--")).unwrap();
     std::fs::remove_file(directory.join("--help")).unwrap();
+    std::fs::remove_file(directory.join("--version")).unwrap();
     std::fs::remove_file(directory.join("-h")).unwrap();
     std::fs::remove_file(directory.join("--str")).unwrap();
     std::fs::remove_dir(directory).unwrap();
@@ -1748,14 +4023,14 @@ fn lone_dash_is_a_source_filename_not_stdin_or_an_option() {
             output.status.code(),
             Some(0),
             "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
         );
         assert_eq!(output.stdout, stdout, "{args:?}");
         assert!(output.stderr.is_empty(), "{args:?}");
     }
     let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
         .current_dir(&directory)
-        .args(["-", "--help"])
+        .args(["-"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
@@ -1786,7 +4061,7 @@ fn typo_fixture_suggests_initialized_name_in_all_camera_modes() {
         let output = with_input(&flags, input);
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.contains("undefined variable: coutn"), "{stderr}");
         assert!(stderr.contains("Did you mean: count?"), "{stderr}");
     }
@@ -1809,7 +4084,7 @@ fn spidercam_cafe_frames_and_step_mode() {
             output.stdout,
             "300\n600\n900\n目標達成！閉店します\n".as_bytes()
         );
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert_eq!(stderr.matches("[SpiderCam step=").count(), 19);
         assert!(stderr.contains("[SpiderCam step=19 finished"));
         assert!(stderr.contains("caffeine=0]"));
@@ -1819,6 +4094,45 @@ fn spidercam_cafe_frames_and_step_mode() {
             if input.is_empty() { 0 } else { 18 }
         );
     }
+}
+
+#[test]
+fn spidercam_escapes_bidi_source_without_changing_program_output() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!("drunkspider-safe-display-{unique}"));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("safe\u{feff}.dso");
+    std::fs::write(
+        &path,
+        "[☕ = 0]\n// bidi: \u{202e} zero-width-space: \u{200b}\n[start]→[web n = 1]→[chirp(n)]→[chirp(\"\\u{001B}\")]→[end]",
+    )
+    .unwrap();
+    let output = Command::new(binary)
+        .arg("run")
+        .arg(&path)
+        .arg("--spidercam")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"1\n\x1b\n");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stderr.contains('\u{202e}'));
+    assert!(!stderr.contains('\u{200b}'));
+    assert!(!stderr.contains('\u{001b}'));
+    assert!(stderr.contains("[escaped] \"// bidi: \\u{202E} zero-width-space: \\u{200B}\""));
+    assert_eq!(
+        stderr
+            .matches("[SpiderCam] Note: source characters are escaped for safe display;")
+            .count(),
+        1
+    );
+    assert!(stderr.contains("variables: {[raw] \"n\"=[raw] \"1\"}"));
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(directory).unwrap();
 }
 
 #[test]
@@ -1894,7 +4208,7 @@ fn spidercam_rejects_bad_commands_and_invalid_utf8_input() {
         let output = with_input_bytes(&["run", name, "--spidercam-step"], input);
         assert_eq!(output.status.code(), Some(status), "{input:?}");
         assert_eq!(output.stdout, stdout, "{input:?}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert_eq!(
             stderr
                 .matches("[SpiderCam] Enter: next box; q: stop\n")
@@ -1928,12 +4242,15 @@ fn spidercam_step_interruption_and_validation() {
         let output = with_input(&["run", path, "--spidercam-step"], input);
         assert_eq!(output.status.code(), Some(130));
         assert!(output.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&output.stderr).ends_with(&format!("{path}: {message}\n")));
+        assert!(
+            legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+                .ends_with(&format!("{path}: {message}\n"))
+        );
     }
     let output = with_input(&["run", path, "--spidercam-step"], "bad\n\nq\n");
     assert_eq!(output.status.code(), Some(130));
     assert!(output.stdout.is_empty());
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
     assert_eq!(stderr.matches("[SpiderCam step=").count(), 2);
     assert!(stderr.contains("Unknown command"));
     for args in [
@@ -1944,7 +4261,10 @@ fn spidercam_step_interruption_and_validation() {
         let output = with_input(&args, "");
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
-        assert!(!String::from_utf8_lossy(&output.stderr).contains("[SpiderCam step="));
+        assert!(
+            !legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+                .contains("[SpiderCam step=")
+        );
     }
     let unreachable = fixture("unreachable.dso");
     let output = with_input(
@@ -1958,7 +4278,10 @@ fn spidercam_step_interruption_and_validation() {
     );
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("[SpiderCam step="));
+    assert!(
+        !legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+            .contains("[SpiderCam step=")
+    );
 }
 
 #[test]
@@ -1968,7 +4291,7 @@ fn spidercam_step_preserves_output_on_interrupt_and_runtime_error() {
     let observed = with_input(&["run", path, "--spidercam"], "");
     assert_eq!(observed.status.code(), Some(1));
     assert_eq!(observed.stdout, b"before\n");
-    let observed_stderr = String::from_utf8(observed.stderr).unwrap();
+    let observed_stderr = legacy_view(String::from_utf8(observed.stderr).unwrap());
     assert!(observed_stderr.contains("undefined variable: missing"));
 
     for (input, message) in [
@@ -1979,7 +4302,7 @@ fn spidercam_step_preserves_output_on_interrupt_and_runtime_error() {
         let output = with_input(&["run", path, "--spidercam-step"], input);
         assert_eq!(output.status.code(), Some(130), "{input:?}");
         assert_eq!(output.stdout, b"before\n", "{input:?}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert_eq!(stderr.matches("[SpiderCam step=").count(), 3, "{input:?}");
         assert_eq!(
             stderr
@@ -2002,7 +4325,7 @@ fn spidercam_step_preserves_output_on_interrupt_and_runtime_error() {
         let output = with_input(&["run", path, "--spidercam-step"], input);
         assert_eq!(output.status.code(), Some(1), "{input:?}");
         assert_eq!(output.stdout, observed.stdout, "{input:?}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         let prompt = "[SpiderCam] Enter: next box; q: stop\n";
         let rejected = "[SpiderCam] Unknown command; press Enter or type q.\n";
         assert_eq!(stderr.matches(prompt).count(), prompts, "{input:?}");
@@ -2111,6 +4434,46 @@ fn closed_stderr_socket_stops_execution_without_panicking() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn stdout_and_stderr_device_failures_stop_before_next_box() {
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-both-full-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("both-broken.dso");
+    std::fs::write(
+        &path,
+        "[☕ = 0]\n[start]→[chirp(\"before\")]→[chirp(\"after\")]→[end]",
+    )
+    .unwrap();
+    let stdout_full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let stderr_full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
+        .arg("run")
+        .arg(&path)
+        .stdout(Stdio::from(stdout_full))
+        .stderr(Stdio::from(stderr_full))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn output_device_error_reports_source_and_partial_output_warning() {
     let path = fixture("hello.dso");
     let full = std::fs::OpenOptions::new()
@@ -2124,7 +4487,7 @@ fn output_device_error_reports_source_and_partial_output_warning() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
     assert!(
         stderr.starts_with(&format!(
             "{}: output failed; some output may already have been written: ",
@@ -2196,7 +4559,7 @@ fn unicode_on_curved_loop_path_preserves_steps_and_caffeine() {
             let output = with_input(&args, "\n");
             assert_eq!(output.status.code(), Some(2), "{args:?}");
             assert!(output.stdout.is_empty(), "{args:?}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             assert!(stderr.contains(&format!(
                 "{name}:4:{column}: error: Unicode cell alignment is not supported at this position"
             )), "{stderr}");
@@ -2210,7 +4573,7 @@ fn unicode_on_curved_loop_path_preserves_steps_and_caffeine() {
         let run = with_input(&["run", name], "");
         assert_eq!(run.status.code(), Some(if exhausted { 1 } else { 0 }));
         assert_eq!(run.stdout, expected.as_bytes());
-        let stderr = String::from_utf8(run.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(run.stderr).unwrap());
         if exhausted {
             assert!(stderr.contains("error: caffeine exhausted before while body"));
         } else {
@@ -2219,7 +4582,7 @@ fn unicode_on_curved_loop_path_preserves_steps_and_caffeine() {
         let camera = with_input(&["run", name, "--spidercam"], "");
         assert_eq!(camera.status.code(), run.status.code());
         assert_eq!(camera.stdout, run.stdout);
-        let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+        let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         assert_eq!(
             camera_stderr.matches("[SpiderCam step=").count(),
             3 + 4 * cups as usize + usize::from(!exhausted)
@@ -2246,7 +4609,7 @@ fn unicode_on_curved_loop_path_preserves_steps_and_caffeine() {
                 output.stdout,
                 if running { expected.as_bytes() } else { b"" }
             );
-            let actual_stderr = String::from_utf8(output.stderr).unwrap();
+            let actual_stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             if flag == Some("--spidercam-step") {
                 assert_eq!(
                     actual_stderr.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -2302,7 +4665,7 @@ fn large_unicode_map_preserves_output_and_error_stages() {
                 if running { stdout.as_bytes() } else { b"" },
                 "{stage} {args:?}"
             );
-            let stderr = String::from_utf8(result.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
             if expected_code == 0 {
                 assert!(stderr.is_empty(), "{stage} {args:?}: {stderr}");
             } else {
@@ -2395,7 +4758,7 @@ fn all_corners_connect_and_broken_paths_fail_before_output() {
                 assert!(output.stderr.is_empty(), "{name} {command}");
             } else {
                 assert!(
-                    String::from_utf8_lossy(&output.stderr)
+                    legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
                         .contains("broken path; expected a wire or source box"),
                     "{name} {command}"
                 );
@@ -2472,7 +4835,7 @@ fn each_corner_connects_in_both_directions_and_rejects_wrong_ports() {
                     "{context}"
                 );
                 assert!(output.stdout.is_empty(), "{context}");
-                let stderr = String::from_utf8(output.stderr).unwrap();
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
                 if broken {
                     assert_eq!(stderr, expected_error, "{context}");
                 } else if flag == Some("--spidercam") {
@@ -2506,7 +4869,10 @@ fn check_validates_without_executing() {
         if code == 0 {
             assert!(output.stderr.is_empty(), "{name}");
         } else {
-            assert!(String::from_utf8_lossy(&output.stderr).contains(r"unsupported escape: \q"));
+            assert!(
+                legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+                    .contains(r"unsupported escape: \q")
+            );
         }
     }
 }
@@ -2536,7 +4902,7 @@ fn unreachable_boxes_warn_and_strict_mode_prevents_execution() {
                     b""
                 }
             );
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             assert_eq!(stderr.matches(": warning: unreachable box").count(), 2);
             assert!(stderr.contains(":5:1: warning: unreachable box"));
             assert!(
@@ -2559,7 +4925,7 @@ fn unreachable_warning_marks_unicode_columns_and_keeps_compile_failure() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
     assert!(stderr.contains(":3:3: warning: unreachable box"));
     assert!(stderr.contains(":3:16: warning: unreachable box"));
     assert!(stderr.contains("3 |   [chirp(\"線\")]→>>[<<end]"));
@@ -2573,7 +4939,7 @@ fn unreachable_warning_marks_unicode_columns_and_keeps_compile_failure() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
     assert_eq!(
         stderr,
         format!(
@@ -2616,7 +4982,7 @@ fn unreachable_graphs_are_validated_without_executing_them() {
                 "{name}"
             );
             assert!(output.stdout.is_empty(), "{name}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             assert_eq!(
                 stderr.matches(": warning: unreachable box").count(),
                 count,
@@ -2653,7 +5019,7 @@ fn unreachable_invalid_fixture_reports_warning_then_error_in_all_modes() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
         assert_eq!(
-            String::from_utf8(output.stderr).unwrap(),
+            legacy_view(String::from_utf8(output.stderr).unwrap()),
             expected,
             "{args:?}"
         );
@@ -2701,6 +5067,7 @@ fn unreachable_fixture_repair_progresses_from_error_to_reachable_output() {
     ] {
         std::fs::write(&path, source).unwrap();
         let camera = with_input(&["run", name, "--spidercam"], "");
+        let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         for (command, flags, input) in [
             ("check", &[][..], ""),
             ("check", &["--strict-unreachable"][..], ""),
@@ -2726,7 +5093,7 @@ fn unreachable_fixture_repair_progresses_from_error_to_reachable_output() {
                 ""
             };
             assert_eq!(output.stdout, stdout.as_bytes(), "{stage}: {args:?}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             if stage == "broken" {
                 assert_eq!(stderr, broken_diagnostics, "{args:?}");
             } else if strict && stage == "disconnected" {
@@ -2748,7 +5115,7 @@ fn unreachable_fixture_repair_progresses_from_error_to_reachable_output() {
                         0
                     }
                 );
-                assert_eq!(stderr.replace(prompt, "").as_bytes(), camera.stderr);
+                assert_eq!(stderr.replace(prompt, ""), camera_stderr);
             } else {
                 assert_eq!(stderr, warnings, "{stage}: {args:?}");
             }
@@ -2851,6 +5218,7 @@ fn connection_errors_precede_unreachable_cycle_during_repair() {
     ] {
         std::fs::write(&path, source).unwrap();
         let camera = with_input(&["run", name, "--spidercam"], "");
+        let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         for (command, flags, input) in [
             ("check", &[][..], ""),
             ("check", &["--strict-unreachable"][..], ""),
@@ -2870,7 +5238,7 @@ fn connection_errors_precede_unreachable_cycle_during_repair() {
                 "{stage}: {args:?}"
             );
             assert!(output.stdout.is_empty(), "{stage}: {args:?}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             if !error.is_empty() {
                 assert_eq!(stderr, format!("{warnings}{error}"), "{stage}: {args:?}");
             } else if strict {
@@ -2888,7 +5256,7 @@ fn connection_errors_precede_unreachable_cycle_during_repair() {
                     stderr.matches(prompt).count(),
                     usize::from(flags.contains(&"--spidercam-step"))
                 );
-                assert_eq!(stderr.replace(prompt, "").as_bytes(), camera.stderr);
+                assert_eq!(stderr.replace(prompt, ""), camera_stderr);
             } else {
                 assert_eq!(stderr, warnings, "{stage}: {args:?}");
             }
@@ -2938,7 +5306,7 @@ fn directional_branch_execution_and_errors_follow_selected_path() {
                     "{context}"
                 );
                 assert_eq!(run.stdout, expected.as_bytes(), "{context}");
-                let stderr = String::from_utf8(run.stderr.clone()).unwrap();
+                let stderr = legacy_view(String::from_utf8(run.stderr.clone()).unwrap());
                 if error {
                     assert!(
                         stderr.starts_with(&format!(
@@ -2952,7 +5320,7 @@ fn directional_branch_execution_and_errors_follow_selected_path() {
                 let camera = with_input(&["run", name, "--spidercam"], "");
                 assert_eq!(camera.status.code(), run.status.code(), "{context}");
                 assert_eq!(camera.stdout, run.stdout, "{context}");
-                let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+                let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
                 if selected {
                     assert!(
                         camera_stderr.contains(&format!(
@@ -2987,7 +5355,7 @@ fn directional_branch_execution_and_errors_follow_selected_path() {
                         },
                         "{context}: {args:?}"
                     );
-                    let actual = String::from_utf8(output.stderr).unwrap();
+                    let actual = legacy_view(String::from_utf8(output.stderr).unwrap());
                     if flags.contains(&"--spidercam-step") {
                         assert_eq!(
                             actual.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -3011,7 +5379,7 @@ fn directional_branch_execution_and_errors_follow_selected_path() {
             let output = with_input(&["run", name, "--spidercam-step"], input);
             assert_eq!(output.status.code(), Some(130));
             assert_eq!(output.stdout, b"9\n");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             assert!(stderr.contains(&format!("before line={row} offset={column} caffeine=0]")));
             assert!(!stderr.contains("undefined variable"));
             assert!(stderr.ends_with(&format!("{name}: {message}\n")));
@@ -3058,7 +5426,7 @@ fn branch_repair_separates_compile_errors_from_runtime_errors() {
             "{context}"
         );
         assert_eq!(run.stdout, stdout.as_bytes(), "{context}");
-        let stderr = String::from_utf8(run.stderr.clone()).unwrap();
+        let stderr = legacy_view(String::from_utf8(run.stderr.clone()).unwrap());
         if compile_error {
             let column = source
                 .lines()
@@ -3088,7 +5456,7 @@ fn branch_repair_separates_compile_errors_from_runtime_errors() {
         let camera = with_input(&["run", name, "--spidercam"], "");
         assert_eq!(camera.status.code(), run.status.code(), "{context}");
         assert_eq!(camera.stdout, run.stdout, "{context}");
-        let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+        let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         assert!(camera_stderr.ends_with(&stderr), "{context}");
         assert_eq!(
             camera_stderr.contains("[SpiderCam step="),
@@ -3127,7 +5495,7 @@ fn branch_repair_separates_compile_errors_from_runtime_errors() {
                 },
                 "{context}: {args:?}"
             );
-            let actual = String::from_utf8(result.stderr).unwrap();
+            let actual = legacy_view(String::from_utf8(result.stderr).unwrap());
             if flags.contains(&"--spidercam-step") {
                 assert_eq!(
                     actual.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -3156,7 +5524,7 @@ fn branch_repair_separates_compile_errors_from_runtime_errors() {
         let output = with_input(&["run", name, "--spidercam-step"], &input);
         assert_eq!(output.status.code(), Some(130));
         assert_eq!(output.stdout, b"before\n");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.contains(&format!(
             "before line=2 offset={column} caffeine=0]\nvariables: {{value=7}}"
         )));
@@ -3202,7 +5570,7 @@ fn unreachable_syntax_errors_precede_warnings_and_execution() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
         assert_eq!(
-            String::from_utf8(output.stderr).unwrap(),
+            legacy_view(String::from_utf8(output.stderr).unwrap()),
             expected,
             "{args:?}"
         );
@@ -3246,7 +5614,7 @@ fn unreachable_undefined_variable_is_not_evaluated() {
         let output = with_input(&args, input);
         assert_eq!(output.status.code(), Some(status), "{args:?}");
         assert_eq!(output.stdout, stdout.as_bytes(), "{args:?}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.starts_with(&warnings), "{args:?}: {stderr}");
         assert!(
             !stderr.contains("undefined variable:"),
@@ -3322,7 +5690,10 @@ fn disconnected_wire_components_are_reported_once_in_source_order() {
             .unwrap();
         assert_eq!(output.status.code(), Some(2), "{command} {flags:?}");
         assert!(output.stdout.is_empty(), "{command} {flags:?}");
-        assert_eq!(String::from_utf8(output.stderr).unwrap(), expected);
+        assert_eq!(
+            legacy_view(String::from_utf8(output.stderr).unwrap()),
+            expected
+        );
     }
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(directory).unwrap();
@@ -3372,7 +5743,7 @@ fn connection_diagnostics_include_all_problems_after_warnings() {
                 .unwrap();
             assert_eq!(output.status.code(), Some(2), "{name}");
             assert!(output.stdout.is_empty(), "{name}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             let heads: Vec<_> = stderr
                 .lines()
                 .filter(|line| line.starts_with(&path.to_string_lossy().to_string()))
@@ -3456,7 +5827,7 @@ fn unpaid_cycle_diagnostics_report_each_cycle_after_warnings() {
                 assert_eq!(output.status.code(), Some(2), "{name}");
                 assert!(output.stdout.is_empty(), "{name}");
                 assert_eq!(
-                    String::from_utf8(output.stderr).unwrap(),
+                    legacy_view(String::from_utf8(output.stderr).unwrap()),
                     expected,
                     "{name}"
                 );
@@ -3505,7 +5876,7 @@ fn missing_or_duplicate_start_and_missing_end_report_positions() {
             assert_eq!(output.status.code(), Some(2), "{name} {command} {flags:?}");
             assert!(output.stdout.is_empty(), "{name}");
             assert_eq!(
-                String::from_utf8(output.stderr).unwrap(),
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
                 expected,
                 "{name}"
             );
@@ -3537,7 +5908,10 @@ fn strict_unreachable_accepts_reachable_and_rejects_repeated_flags() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("only be specified once"));
+    assert!(
+        legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+            .contains("only be specified once")
+    );
 }
 
 #[test]
@@ -3600,7 +5974,7 @@ fn if_missing_fixture_is_checked_before_runtime_and_preserves_output() {
         }
         let output = with_input(&args, input);
         let context = format!("{command}, {flag:?}, {input:?}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         if command == "check" {
             assert_eq!(output.status.code(), Some(0), "{context}");
             assert!(output.stdout.is_empty(), "{context}");
@@ -3670,7 +6044,7 @@ fn loop_suggestions_use_only_initialized_variables() {
             "{context}"
         );
         assert_eq!(run.stdout, b"before\n", "{context}");
-        let stderr = String::from_utf8(run.stderr.clone()).unwrap();
+        let stderr = legacy_view(String::from_utf8(run.stderr.clone()).unwrap());
         if let Some(message) = error {
             let (line, offset) = if candidates.is_some() {
                 (8, inner)
@@ -3695,7 +6069,7 @@ fn loop_suggestions_use_only_initialized_variables() {
         let camera = with_input(&["run", name, "--spidercam"], "");
         assert_eq!(camera.status.code(), run.status.code(), "{context}");
         assert_eq!(camera.stdout, run.stdout, "{context}");
-        let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+        let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         assert!(camera_stderr.ends_with(&stderr), "{context}");
         assert_eq!(
             camera_stderr.contains(" finished "),
@@ -3739,7 +6113,7 @@ fn loop_suggestions_use_only_initialized_variables() {
                 },
                 "{context}: {args:?}"
             );
-            let actual = String::from_utf8(output.stderr).unwrap();
+            let actual = legacy_view(String::from_utf8(output.stderr).unwrap());
             if flags.contains(&"--spidercam-step") {
                 assert_eq!(
                     actual.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -3769,7 +6143,7 @@ fn loop_suggestions_use_only_initialized_variables() {
             let output = with_input(&["run", name, "--spidercam-step"], &input);
             assert_eq!(output.status.code(), Some(130));
             assert_eq!(output.stdout, b"before\n");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             assert!(stderr.contains(&format!("before line=8 offset={inner} caffeine=0]")));
             assert!(!stderr.contains("undefined variable"));
             assert!(stderr.ends_with(&format!("{name}: {message}\n")));
@@ -3838,7 +6212,7 @@ fn nested_if_suggestions_only_use_variables_from_the_executed_path() {
             }
             let output = with_input(&args, input);
             let context = format!("{selected}, {missing}, {command}, {flag:?}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             if command == "check" {
                 assert_eq!(output.status.code(), Some(0), "{context}");
                 assert!(output.stdout.is_empty(), "{context}");
@@ -3961,7 +6335,7 @@ fn if_conditions_select_one_branch_or_report_first_missing_operand() {
                 "before\n".into()
             };
             assert_eq!(output.stdout, expected_stdout.as_bytes(), "{context}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             let camera = matches!(flag, Some("--spidercam" | "--spidercam-step"));
             if camera {
                 assert!(stderr.contains("[SpiderCam step=1 before"), "{context}");
@@ -4012,7 +6386,7 @@ fn string_escapes_preserve_output_and_unicode_box_positions() {
                 "{context}"
             );
             assert_eq!(run.stdout, expected.as_bytes(), "{context}");
-            let stderr = String::from_utf8(run.stderr.clone()).unwrap();
+            let stderr = legacy_view(String::from_utf8(run.stderr.clone()).unwrap());
             if missing {
                 assert!(
                     stderr.starts_with(&format!(
@@ -4032,7 +6406,7 @@ fn string_escapes_preserve_output_and_unicode_box_positions() {
             let camera = with_input(&["run", name, "--spidercam"], "");
             assert_eq!(camera.status.code(), run.status.code(), "{context}");
             assert_eq!(camera.stdout, run.stdout, "{context}");
-            let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+            let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
             assert!(
                 camera_stderr.contains(&format!("before line=2 offset={offset} caffeine=0]")),
                 "{context}"
@@ -4063,7 +6437,7 @@ fn string_escapes_preserve_output_and_unicode_box_positions() {
                     },
                     "{context} {args:?}"
                 );
-                let actual = String::from_utf8(result.stderr).unwrap();
+                let actual = legacy_view(String::from_utf8(result.stderr).unwrap());
                 if flags.contains(&"--spidercam-step") {
                     assert_eq!(
                         actual.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -4083,7 +6457,7 @@ fn string_escapes_preserve_output_and_unicode_box_positions() {
                 let result = with_input(&["run", name, "--spidercam-step"], input);
                 assert_eq!(result.status.code(), Some(130), "{context}");
                 assert_eq!(result.stdout, format!("{text}\n").as_bytes(), "{context}");
-                let actual = String::from_utf8(result.stderr).unwrap();
+                let actual = legacy_view(String::from_utf8(result.stderr).unwrap());
                 assert!(
                     actual.ends_with(&format!("{name}: {message}\n")),
                     "{context}"
@@ -4158,7 +6532,7 @@ fn loop_branch_missing_variable_depends_on_executed_path() {
             "{context}"
         );
         assert_eq!(run.stdout, stdout.as_bytes(), "{context}");
-        let stderr = String::from_utf8(run.stderr.clone()).unwrap();
+        let stderr = legacy_view(String::from_utf8(run.stderr.clone()).unwrap());
         if let Some((line, column, message)) = error {
             assert!(
                 stderr.starts_with(&format!("{name}:{line}:{column}: error: {message}")),
@@ -4180,7 +6554,7 @@ fn loop_branch_missing_variable_depends_on_executed_path() {
         let camera = with_input(&["run", name, "--spidercam"], "");
         assert_eq!(camera.status.code(), run.status.code(), "{context}");
         assert_eq!(camera.stdout, run.stdout, "{context}");
-        let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+        let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         assert!(camera_stderr.ends_with(&stderr), "{context}");
         assert_eq!(
             camera_stderr.contains(" finished "),
@@ -4220,7 +6594,7 @@ fn loop_branch_missing_variable_depends_on_executed_path() {
                 },
                 "{context}: {args:?}"
             );
-            let actual_stderr = String::from_utf8(result.stderr).unwrap();
+            let actual_stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
             if flags.contains(&"--spidercam-step") {
                 assert_eq!(
                     actual_stderr.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -4248,7 +6622,7 @@ fn loop_branch_missing_variable_depends_on_executed_path() {
         let output = with_input(&["run", name, "--spidercam-step"], &input);
         assert_eq!(output.status.code(), Some(130));
         assert_eq!(output.stdout, b"0\n1\n");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.contains("before line=8 offset=44 caffeine=0]\nvariables: {n=2}"));
         assert!(!stderr.contains("undefined variable"));
         assert!(stderr.ends_with(&format!("{name}: {message}\n")));
@@ -4314,7 +6688,7 @@ fn conditional_inside_loop_tracks_caffeine_and_selected_path() {
                     "{context}"
                 );
                 assert_eq!(run.stdout, expected_stdout.as_bytes(), "{context}");
-                let stderr = String::from_utf8(run.stderr.clone()).unwrap();
+                let stderr = legacy_view(String::from_utf8(run.stderr.clone()).unwrap());
                 if exhausted {
                     assert!(
                         stderr.starts_with(&format!(
@@ -4328,7 +6702,7 @@ fn conditional_inside_loop_tracks_caffeine_and_selected_path() {
                 let camera = with_input(&["run", name, "--spidercam"], "");
                 assert_eq!(camera.status.code(), run.status.code(), "{context}");
                 assert_eq!(camera.stdout, run.stdout, "{context}");
-                let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+                let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
                 let mut lines = camera_stderr.lines();
                 let mut actual_frames = Vec::new();
                 while let Some(line) = lines.next() {
@@ -4381,7 +6755,7 @@ fn conditional_inside_loop_tracks_caffeine_and_selected_path() {
                         },
                         "{context}: {args:?}"
                     );
-                    let actual_stderr = String::from_utf8(result.stderr).unwrap();
+                    let actual_stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
                     if flags.contains(&"--spidercam-step") {
                         assert_eq!(
                             actual_stderr.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -4411,7 +6785,7 @@ fn conditional_inside_loop_tracks_caffeine_and_selected_path() {
         let output = with_input(&["run", name, "--spidercam-step"], &input);
         assert_eq!(output.status.code(), Some(130));
         assert_eq!(output.stdout, b"0\n");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.contains("before line=4 offset=44 caffeine=1]\nvariables: {n=1}"));
         assert!(stderr.ends_with(&format!("{name}: {message}\n")));
     }
@@ -4535,7 +6909,7 @@ fn nested_loops_repeat_outer_body_and_share_caffeine() {
             "{context}"
         );
         assert_eq!(run.stdout, expected_stdout.as_bytes(), "{context}");
-        let stderr = String::from_utf8(run.stderr.clone()).unwrap();
+        let stderr = legacy_view(String::from_utf8(run.stderr.clone()).unwrap());
         if let Some(offset) = error_offset {
             assert!(
                 stderr.starts_with(&format!(
@@ -4549,7 +6923,7 @@ fn nested_loops_repeat_outer_body_and_share_caffeine() {
         let camera = with_input(&["run", name, "--spidercam"], "");
         assert_eq!(camera.status.code(), run.status.code(), "{context}");
         assert_eq!(camera.stdout, run.stdout, "{context}");
-        let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+        let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         let frames: Vec<_> = camera_stderr
             .lines()
             .filter(|line| {
@@ -4601,7 +6975,7 @@ fn nested_loops_repeat_outer_body_and_share_caffeine() {
                 },
                 "{context} {args:?}"
             );
-            let actual_stderr = String::from_utf8(result.stderr).unwrap();
+            let actual_stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
             if flags.contains(&"--spidercam-step") {
                 assert_eq!(
                     actual_stderr.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -4629,7 +7003,7 @@ fn nested_loops_repeat_outer_body_and_share_caffeine() {
         let output = with_input(&["run", name, "--spidercam-step"], &input);
         assert_eq!(output.status.code(), Some(130));
         assert_eq!(output.stdout, b"0\n1\n");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.contains("before line=6 offset=56 caffeine=2]"));
         assert!(stderr.contains("variables: {i=1, j=0}"));
         assert!(stderr.ends_with(&format!("{name}: {message}\n")));
@@ -4683,7 +7057,7 @@ fn nested_loops_share_caffeine_and_preserve_false_exits() {
                     "{context}"
                 );
                 assert_eq!(run.stdout, expected_stdout.as_bytes(), "{context}");
-                let stderr = String::from_utf8(run.stderr.clone()).unwrap();
+                let stderr = legacy_view(String::from_utf8(run.stderr.clone()).unwrap());
                 if exhausted {
                     let offset = if cups == 0 { 21 } else { 44 };
                     assert!(
@@ -4698,7 +7072,7 @@ fn nested_loops_share_caffeine_and_preserve_false_exits() {
                 let camera = with_input(&["run", name, "--spidercam"], "");
                 assert_eq!(camera.status.code(), run.status.code(), "{context}");
                 assert_eq!(camera.stdout, run.stdout, "{context}");
-                let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+                let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
                 let frames: Vec<_> = camera_stderr
                     .lines()
                     .filter(|line| {
@@ -4752,7 +7126,7 @@ fn nested_loops_share_caffeine_and_preserve_false_exits() {
                         },
                         "{context} {args:?}"
                     );
-                    let actual_stderr = String::from_utf8(result.stderr).unwrap();
+                    let actual_stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
                     if flags.contains(&"--spidercam-step") {
                         assert_eq!(
                             actual_stderr.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -4776,7 +7150,7 @@ fn nested_loops_share_caffeine_and_preserve_false_exits() {
         let output = with_input(&["run", name, "--spidercam-step"], input);
         assert_eq!(output.status.code(), Some(130));
         assert_eq!(output.stdout, b"0\n");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.ends_with(&format!("{name}: {message}\n")));
         assert!(!stderr.contains("caffeine exhausted"));
     }
@@ -4818,7 +7192,7 @@ fn sequential_loops_share_caffeine_across_execution_modes() {
         let run = with_input(&["run", name], "");
         assert_eq!(run.status.code(), Some(if cups < 4 { 1 } else { 0 }));
         assert_eq!(run.stdout, expected_stdout.as_bytes());
-        let stderr = String::from_utf8(run.stderr.clone()).unwrap();
+        let stderr = legacy_view(String::from_utf8(run.stderr.clone()).unwrap());
         if cups < 4 {
             let (line, offset) = if cups < 2 { (4, 25) } else { (11, 37) };
             assert!(
@@ -4833,7 +7207,7 @@ fn sequential_loops_share_caffeine_across_execution_modes() {
         let camera = with_input(&["run", name, "--spidercam"], "");
         assert_eq!(camera.status.code(), run.status.code());
         assert_eq!(camera.stdout, run.stdout);
-        let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+        let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         let while_frames: Vec<_> = camera_stderr
             .lines()
             .filter(|line| {
@@ -4886,7 +7260,7 @@ fn sequential_loops_share_caffeine_across_execution_modes() {
                     expected_stdout.as_bytes()
                 }
             );
-            let actual_stderr = String::from_utf8(output.stderr).unwrap();
+            let actual_stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             if flags.contains(&"--spidercam-step") {
                 assert_eq!(
                     actual_stderr.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -4910,7 +7284,7 @@ fn sequential_loops_share_caffeine_across_execution_modes() {
         let output = with_input(&["run", name, "--spidercam-step"], input);
         assert_eq!(output.status.code(), Some(130));
         assert_eq!(output.stdout, b"0\n1\n99\n");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.contains("before line=11 offset=37 caffeine=1]"));
         assert!(stderr.ends_with(&format!("{name}: {message}\n")));
     }
@@ -4966,8 +7340,8 @@ fn maximum_caffeine_runs_exactly_ten_thousand_iterations() {
                 "limit={limit} {args:?}"
             );
             assert_eq!(
-                output.stderr,
-                if running { error.as_bytes() } else { b"" },
+                legacy_view(String::from_utf8(output.stderr).unwrap()),
+                if running { error.as_str() } else { "" },
                 "limit={limit} {args:?}"
             );
         }
@@ -5004,7 +7378,7 @@ fn maximum_caffeine_spidercam_shows_final_condition_and_interruption() {
             Some(if limit == 10_000 { 0 } else { 1 })
         );
         assert_eq!(auto.stdout, expected_stdout.as_bytes());
-        let stderr = String::from_utf8(auto.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(auto.stderr).unwrap());
         assert_eq!(
             stderr.matches("[SpiderCam step=").count(),
             if limit == 10_000 { 30_004 } else { 30_003 }
@@ -5027,7 +7401,7 @@ fn maximum_caffeine_spidercam_shows_final_condition_and_interruption() {
             .unwrap();
         assert_eq!(step.status.code(), Some(130));
         assert_eq!(step.stdout, expected_stdout.as_bytes());
-        let stderr = String::from_utf8(step.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(step.stderr).unwrap());
         assert_eq!(stderr.matches("[SpiderCam step=").count(), 30_003);
         assert!(stderr.contains("[SpiderCam step=30003 before line=4 offset=25 caffeine=0]"));
         assert!(stderr.ends_with(&format!(
@@ -5080,11 +7454,14 @@ fn zero_loop_fixture_preserves_caffeine_boundaries_in_all_modes() {
             } else {
                 String::new()
             };
-            assert_eq!(run.stderr, expected_error.as_bytes());
+            assert_eq!(
+                legacy_view(String::from_utf8(run.stderr).unwrap()),
+                expected_error
+            );
             let camera = with_input(&["run", name, "--spidercam"], "");
             assert_eq!(camera.status.code(), run.status.code());
             assert_eq!(camera.stdout, run.stdout);
-            let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+            let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
             assert!(camera_stderr.ends_with(&expected_error));
             let frames = 3 + iterations * 3 + usize::from(!exhausted);
             assert_eq!(
@@ -5120,7 +7497,7 @@ fn zero_loop_fixture_preserves_caffeine_boundaries_in_all_modes() {
                         run.stdout.as_slice()
                     }
                 );
-                let stderr = String::from_utf8(output.stderr).unwrap();
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
                 if flags.contains(&"--spidercam-step") {
                     let prompt = "[SpiderCam] Enter: next box; q: stop\n";
                     assert_eq!(
@@ -5152,7 +7529,7 @@ fn zero_loop_fixture_preserves_caffeine_boundaries_in_all_modes() {
             let output = with_input(&args, "\n\n\n");
             assert_eq!(output.status.code(), Some(1), "cups={cups} {flags:?}");
             assert!(output.stdout.is_empty());
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             assert!(stderr.contains("error: undefined variable: x"), "{stderr}");
             assert!(!stderr.contains("caffeine exhausted"), "{stderr}");
         }
@@ -5168,7 +7545,7 @@ fn zero_loop_fixture_preserves_caffeine_boundaries_in_all_modes() {
         let output = with_input(&["run", name, "--spidercam-step"], input);
         assert_eq!(output.status.code(), Some(130));
         assert_eq!(output.stdout, b"0\n");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.ends_with(&format!("{name}: {message}\n")));
         assert!(!stderr.contains("caffeine exhausted"), "{stderr}");
     }
@@ -5230,7 +7607,8 @@ fn loops_and_cafe_respect_caffeine() {
                 assert!(output.stderr.is_empty(), "{path:?} {command}");
             } else {
                 assert!(
-                    String::from_utf8_lossy(&output.stderr).contains(message),
+                    legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+                        .contains(message),
                     "{path:?} {command}"
                 );
             }
@@ -5293,7 +7671,7 @@ fn mixed_path_preserves_compile_and_runtime_error_behavior() {
         assert_eq!(output.status.code(), Some(code), "{name}");
         assert_eq!(output.stdout, stdout.as_bytes(), "{name}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains(message),
+            legacy_view(String::from_utf8_lossy(&output.stderr).into_owned()).contains(message),
             "{name}"
         );
     }
@@ -5375,7 +7753,7 @@ fn rounded_loop_updates_control_caffeine_and_termination() {
                 "{context}"
             );
             assert_eq!(run.stdout, expected_stdout.as_bytes(), "{context}");
-            let stderr = String::from_utf8(run.stderr.clone()).unwrap();
+            let stderr = legacy_view(String::from_utf8(run.stderr.clone()).unwrap());
             if exhausted {
                 assert!(
                     stderr.starts_with(&format!(
@@ -5389,7 +7767,7 @@ fn rounded_loop_updates_control_caffeine_and_termination() {
             let camera = with_input(&["run", name, "--spidercam"], "");
             assert_eq!(camera.status.code(), run.status.code(), "{context}");
             assert_eq!(camera.stdout, run.stdout, "{context}");
-            let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+            let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
             let mut lines = camera_stderr.lines();
             let mut frames = Vec::new();
             while let Some(line) = lines.next() {
@@ -5448,7 +7826,7 @@ fn rounded_loop_updates_control_caffeine_and_termination() {
                     },
                     "{context}: {args:?}"
                 );
-                let actual_stderr = String::from_utf8(result.stderr).unwrap();
+                let actual_stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
                 if flags.contains(&"--spidercam-step") {
                     assert_eq!(
                         actual_stderr.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -5477,7 +7855,7 @@ fn rounded_loop_updates_control_caffeine_and_termination() {
         let output = with_input(&["run", name, "--spidercam-step"], &input);
         assert_eq!(output.status.code(), Some(130));
         assert_eq!(output.stdout, format!("{first}\n").as_bytes());
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
         assert!(stderr.ends_with(&format!("{name}: {message}\n")));
         assert!(!stderr.contains("caffeine exhausted"));
     }
@@ -5509,7 +7887,7 @@ fn large_computed_integers_compare_exactly_after_rounding() {
         result.status.code(),
         Some(0),
         "iterations={iterations}: {}",
-        String::from_utf8_lossy(&result.stderr)
+        legacy_view(String::from_utf8_lossy(&result.stderr).into_owned())
     );
     assert_eq!(result.stdout, b"true\n");
     assert!(result.stderr.is_empty());
@@ -5552,7 +7930,7 @@ fn rounding_across_digit_boundary_drives_branch_selection() {
                 },
                 "{increment}: {args:?}"
             );
-            let stderr = String::from_utf8(result.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
             if args.contains(&"--spidercam") || args.contains(&"--spidercam-step") {
                 assert!(
                     stderr.contains(&format!("variables: {{a={after}, b={}}}", "9".repeat(34))),
@@ -5597,7 +7975,7 @@ fn rounding_at_36_digits_drives_branch_selection() {
         let camera = with_input(&["run", name, "--spidercam"], "");
         assert_eq!(camera.status.code(), Some(0), "{context}");
         assert_eq!(camera.stdout, run.stdout, "{context}");
-        let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+        let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         assert!(
             camera_stderr.contains(&format!("variables: {{a={after}, b={before}}}")),
             "{context}"
@@ -5622,7 +8000,7 @@ fn rounding_at_36_digits_drives_branch_selection() {
                 },
                 "{context} {args:?}"
             );
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             if flags.contains(&"--spidercam-step") {
                 assert_eq!(
                     stderr.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -5697,7 +8075,7 @@ fn rounded_large_values_are_copied_and_compared_in_branches() {
                 },
                 "{context}"
             );
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             if matches!(flag, Some("--spidercam" | "--spidercam-step")) {
                 assert!(
                     stderr.contains(
@@ -5751,7 +8129,10 @@ fn horizontal_wires_connect_and_gaps_are_compile_errors() {
         assert_eq!(output.status.code(), Some(code), "{name}");
         assert_eq!(output.stdout, stdout.as_bytes(), "{name}");
         if code != 0 {
-            assert!(String::from_utf8_lossy(&output.stderr).contains("gap between wire and arrow"));
+            assert!(
+                legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+                    .contains("gap between wire and arrow")
+            );
         } else {
             assert!(output.stderr.is_empty());
         }
@@ -5775,7 +8156,7 @@ fn vertical_wires_connect_and_gaps_are_compile_errors() {
         assert_eq!(output.stdout, stdout.as_bytes(), "{name}");
         if code != 0 {
             assert!(
-                String::from_utf8_lossy(&output.stderr)
+                legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
                     .contains("broken path; expected a wire or source box")
             );
         } else {
@@ -5806,7 +8187,7 @@ fn repeated_addition_rounds_three_discarded_digits_half_even() {
         let camera = with_input(&["run", name, "--spidercam"], "");
         assert_eq!(camera.status.code(), Some(0), "increment={increment}");
         assert_eq!(camera.stdout, expected.as_bytes(), "increment={increment}");
-        let stderr = String::from_utf8(camera.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         assert!(stderr.contains(&format!("variables: {{a={first}, b={base}}}")));
         assert!(stderr.contains(&format!("variables: {{a={second}, b={base}}}")));
         assert!(stderr.contains(" finished "));
@@ -5833,7 +8214,7 @@ fn repeated_addition_rounds_three_discarded_digits_half_even() {
                 },
                 "{context}"
             );
-            let actual_stderr = String::from_utf8(result.stderr).unwrap();
+            let actual_stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
             if flag == Some("--spidercam-step") {
                 assert_eq!(
                     actual_stderr.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -5854,7 +8235,7 @@ fn repeated_addition_rounds_three_discarded_digits_half_even() {
             "increment={increment}"
         );
         assert_eq!(interrupted.stdout, format!("{first}\n").as_bytes());
-        let interrupted_stderr = String::from_utf8(interrupted.stderr).unwrap();
+        let interrupted_stderr = legacy_view(String::from_utf8(interrupted.stderr).unwrap());
         assert!(interrupted_stderr.contains("[SpiderCam step=14 before"));
         assert!(interrupted_stderr.contains(&format!("variables: {{a={first}, b={base}}}")));
         assert!(interrupted_stderr.ends_with(&format!("{name}: SpiderCam interrupted by user\n")));
@@ -5887,7 +8268,7 @@ fn copied_variables_remain_independent_across_loop_iterations() {
         let camera = with_input(&["run", name, "--spidercam"], "");
         assert_eq!(camera.status.code(), Some(if exhausted { 1 } else { 0 }));
         assert_eq!(camera.stdout, expected.as_bytes());
-        let camera_stderr = String::from_utf8(camera.stderr).unwrap();
+        let camera_stderr = legacy_view(String::from_utf8(camera.stderr).unwrap());
         assert_eq!(
             camera_stderr.matches("[SpiderCam step=").count(),
             4 + cups.min(2) as usize * 7 + usize::from(!exhausted)
@@ -5928,7 +8309,7 @@ fn copied_variables_remain_independent_across_loop_iterations() {
                 if running { expected.as_bytes() } else { b"" },
                 "{context}"
             );
-            let stderr = String::from_utf8(result.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
             if flag == Some("--spidercam-step") {
                 assert_eq!(
                     stderr.replace("[SpiderCam] Enter: next box; q: stop\n", ""),
@@ -5951,7 +8332,7 @@ fn copied_variables_remain_independent_across_loop_iterations() {
             );
             assert_eq!(stopped.status.code(), Some(130));
             assert_eq!(stopped.stdout, b"1\n10\n0\n");
-            let stderr = String::from_utf8(stopped.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(stopped.stderr).unwrap());
             assert!(stderr.contains("[SpiderCam step=11 before"));
             assert!(stderr.contains("variables: {count=1, old=0, snap=10}"));
             assert!(stderr.ends_with(&format!("{name}: SpiderCam interrupted by user\n")));
@@ -6004,7 +8385,7 @@ fn malformed_numeric_literals_are_rejected_before_execution() {
                 let context = format!("{literal:?} {position} {args:?}");
                 assert_eq!(output.status.code(), Some(2), "{context}");
                 assert!(output.stdout.is_empty(), "{context}");
-                let stderr = String::from_utf8(output.stderr).unwrap();
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
                 let message = if position.starts_with("if_") {
                     "error: unsupported if condition"
                 } else if position.starts_with("while_") {
@@ -6076,7 +8457,7 @@ fn integer_literal_significant_digit_boundaries_in_all_positions() {
                     },
                     "{context}"
                 );
-                let stderr = String::from_utf8(output.stderr).unwrap();
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
                 if !valid {
                     assert!(
                         stderr.contains("error: integer literal exceeds 34 significant digits"),
@@ -6144,7 +8525,7 @@ fn conditional_operand_order_and_zero_caffeine() {
                     if running { expected.as_bytes() } else { b"" },
                     "{context}"
                 );
-                let stderr = String::from_utf8(output.stderr).unwrap();
+                let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
                 if running {
                     if let Some(missing) = missing {
                         assert!(
@@ -6177,7 +8558,7 @@ fn conditional_operand_order_and_zero_caffeine() {
             let interrupted = with_input(&["run", name, "--spidercam-step"], "\n\n\nq\n");
             assert_eq!(interrupted.status.code(), Some(130), "{condition}");
             assert_eq!(interrupted.stdout, b"7\n", "{condition}");
-            let stderr = String::from_utf8(interrupted.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(interrupted.stderr).unwrap());
             assert!(stderr.contains("[SpiderCam step=4 before"), "{condition}");
             assert!(stderr.contains("variables: {count=0}"), "{condition}");
             assert!(
@@ -6235,7 +8616,7 @@ fn self_referential_assignments_and_missing_operands() {
                 if running { expected.as_bytes() } else { b"" },
                 "{tail}: {args:?}"
             );
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(output.stderr).unwrap());
             if running {
                 if let Some(missing) = missing {
                     assert!(
@@ -6257,7 +8638,7 @@ fn self_referential_assignments_and_missing_operands() {
         let interrupted = with_input(&["run", name, "--spidercam-step"], "\n\n\n\nq\n");
         assert_eq!(interrupted.status.code(), Some(130), "{tail}");
         assert_eq!(interrupted.stdout, b"7\n", "{tail}");
-        let stderr = String::from_utf8(interrupted.stderr).unwrap();
+        let stderr = legacy_view(String::from_utf8(interrupted.stderr).unwrap());
         assert!(stderr.contains("[SpiderCam step=5 before"), "{tail}");
         assert!(stderr.contains("variables: {a=6}"), "{tail}");
         assert!(stderr.contains("SpiderCam interrupted by user"), "{tail}");
@@ -6304,7 +8685,8 @@ fn spider_care_example_documents_loop_and_comment_path() {
     assert_eq!(exhausted.status.code(), Some(1));
     assert_eq!(exhausted.stdout, b"0\n1\n");
     assert!(
-        String::from_utf8_lossy(&exhausted.stderr).contains("caffeine exhausted before while body")
+        legacy_view(String::from_utf8_lossy(&exhausted.stderr).into_owned())
+            .contains("caffeine exhausted before while body")
     );
 
     let mut broken = source.lines().map(str::to_owned).collect::<Vec<_>>();
@@ -6333,7 +8715,7 @@ fn spider_care_example_documents_loop_and_comment_path() {
         assert_eq!(result.status.code(), Some(2), "{args:?}");
         assert!(result.stdout.is_empty(), "{args:?}");
         assert!(
-            String::from_utf8_lossy(&result.stderr).contains("error:"),
+            legacy_view(String::from_utf8_lossy(&result.stderr).into_owned()).contains("error:"),
             "{args:?}"
         );
     }
@@ -6381,7 +8763,7 @@ fn many_sequential_loops_share_caffeine() {
                 if running { expected.as_bytes() } else { b"" },
                 "{cups}: {args:?}"
             );
-            let stderr = String::from_utf8(result.stderr).unwrap();
+            let stderr = legacy_view(String::from_utf8(result.stderr).unwrap());
             if failed {
                 assert!(
                     stderr.contains("caffeine exhausted before while body"),
@@ -6454,7 +8836,10 @@ fn addition_reports_first_undefined_operand_after_prior_output() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(output.stdout, b"before\n");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("undefined variable: missing_left"));
+    assert!(
+        legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+            .contains("undefined variable: missing_left")
+    );
 }
 
 #[test]
@@ -6477,7 +8862,7 @@ fn undefined_copy_and_oversize_literal_fail_at_correct_stage() {
         assert_eq!(output.status.code(), Some(code), "{name}");
         assert_eq!(output.stdout, stdout.as_bytes(), "{name}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains(message),
+            legacy_view(String::from_utf8_lossy(&output.stderr).into_owned()).contains(message),
             "{name}"
         );
     }
@@ -6495,7 +8880,10 @@ fn undefined_variable_is_runtime_error_and_preserves_output() {
             .unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(output.stdout, expected.as_bytes());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("undefined variable"));
+        assert!(
+            legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+                .contains("undefined variable")
+        );
     }
 }
 
@@ -6510,7 +8898,10 @@ fn invalid_vertical_path_produces_no_partial_output() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("arrow must point into a box"));
+    assert!(
+        legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+            .contains("arrow must point into a box")
+    );
 }
 
 #[test]
@@ -6524,7 +8915,10 @@ fn invalid_later_chirp_produces_no_partial_output() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains(r"unsupported escape: \q"));
+    assert!(
+        legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
+            .contains(r"unsupported escape: \q")
+    );
 }
 
 #[test]
@@ -6534,5 +8928,5 @@ fn missing_arguments_fail() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("usage:"));
+    assert!(legacy_view(String::from_utf8_lossy(&output.stderr).into_owned()).contains("usage:"));
 }

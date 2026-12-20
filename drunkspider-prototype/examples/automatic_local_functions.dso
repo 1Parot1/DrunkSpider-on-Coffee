@@ -1,0 +1,9 @@
+[☕ = 0]
+
+function outer(n) returns
+[function start]→[temp = n]→[answer = inner(n + 1)]→[return temp + answer]
+
+function inner(n) returns
+[function start]→[temp = n + n]→[return temp]
+
+[start]→[local temp = 100]→[result = outer(10)]→[chirp(result)]→[result = outer(1)]→[chirp(result)]→[chirp(temp)]→[end]

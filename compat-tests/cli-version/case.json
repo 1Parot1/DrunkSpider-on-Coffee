@@ -1,0 +1,15 @@
+{
+  "id": "cli-version",
+  "command": ["--version"],
+  "source": null,
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": {
+      "mode": "contains",
+      "items": ["DrunkSpider", "display Unicode 18.0.0 (experimental)"]
+    },
+    "stderr": {"mode": "empty"}
+  }
+}

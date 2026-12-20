@@ -1,0 +1,9 @@
+[☕ = 0]
+
+                                                                                                              [start]
+                                                                                                              ↓
+[end]←[chirp(last)]←[chirp(first)]←[last = findTextLast(food, "fly")]←[first = findText(food, "fly")]←[input]─[eat 🪰 as food]
+                                                                                                              │
+                                                                                                              [done]
+                                                                                                              ↓
+                                                                                                              [chirp("done")]→[end]

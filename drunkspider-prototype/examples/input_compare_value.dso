@@ -1,0 +1,9 @@
+[☕ = 0]
+
+                                                                                                           [start]
+                                                                                                           ↓
+[end]←[chirp("match found")]←[true]─[if(matched)]←[chirp(matched)]←[matched = food == "first fly"]←[input]─[eat 🪰 as food]
+                                    │                                                                      │
+                                    [false]                                                                [done]
+                                    ↓                                                                      ↓
+                                    [chirp("no match")]→[end]                                              [chirp("done")]→[end]

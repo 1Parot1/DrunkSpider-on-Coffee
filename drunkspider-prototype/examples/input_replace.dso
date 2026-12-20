@@ -1,0 +1,9 @@
+[☕ = 0]
+
+                                                                                  [start]
+                                                                                  ↓
+[end]←[chirp(food)]←[chirp(text)]←[text = replace(food, "fly", "coffee")]←[input]─[eat 🪰 as food]
+                                                                                  │
+                                                                                  [done]
+                                                                                  ↓
+                                                                                  [chirp("done")]→[end]

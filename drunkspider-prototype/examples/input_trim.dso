@@ -1,0 +1,9 @@
+[☕ = 0]
+
+                                                                                                                                           [start]
+                                                                                                                                           ↓
+[end]←[chirp(number)]←[number = toNumber(cleaned)]←[true]─[if(valid)]←[valid = canConvertToNumber(cleaned)]←[cleaned = trim(food)]←[input]─[eat 🪰 as food]
+                                                          │                                                                                │
+                                                          [false]                                                                          [done]
+                                                          ↓                                                                                ↓
+                                                          [chirp("not integer")]→[end]                                                     [chirp("done")]→[end]

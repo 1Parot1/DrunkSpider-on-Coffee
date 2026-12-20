@@ -1,0 +1,3 @@
+[☕ = 0]
+
+[start]→[matched = !((true) && (false))]→[chirp(matched)]→[chirp(toString(!((false) || (true))))]→[end]

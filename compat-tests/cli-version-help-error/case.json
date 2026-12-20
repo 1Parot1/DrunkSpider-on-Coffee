@@ -1,0 +1,15 @@
+{
+  "id": "cli-version-help-error",
+  "command": ["--help", "--version"],
+  "source": null,
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": ["--version must be specified alone"]
+    }
+  }
+}

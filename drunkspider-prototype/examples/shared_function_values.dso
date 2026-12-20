@@ -1,0 +1,6 @@
+[☕ = 0]
+
+function inspect(count) returns
+[function start]→[chirp(count)]→[chirp(web count)]→[web count = count + 1]→[return web count]
+
+[start]→[web count = 10]→[web answer = inspect(20)]→[chirp(answer)]→[chirp(web count)]→[end]

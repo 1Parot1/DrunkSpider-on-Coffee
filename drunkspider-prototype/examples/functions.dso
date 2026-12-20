@@ -1,0 +1,9 @@
+[☕ = 0]
+
+function twice(value) returns
+[function start]→[web result = add(value, value)]→[return result]
+
+function add(left, right) returns
+[function start]→[return left + right]
+
+[start]→[web answer = twice(21)]→[chirp(answer)]→[end]

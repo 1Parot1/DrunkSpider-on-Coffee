@@ -21,7 +21,7 @@ GitHubリポジトリは公開済みですが、正式リリースはまだ確�
 Windowsの結果は作者の報告によるもので、こちらで直接検証したものではありません。
 WindowsのOSバージョンとPythonの実装は未記録です。これらの確認は他の
 Windows機やPythonバージョン、macOSなどの動作保証ではありません。
-外部Pythonパッケージは使っていないため、`pip install` は不要です。
+通常の `legacy` モードはPython標準ライブラリだけで動き、外部パッケージやUnicodeデータは不要です。
 UTF-8のソースと、日本語・罫線・絵文字を表示できるターミナルを用意してください。
 表示できることと、後述のUnicode座標制限がないことは別です。
 
@@ -34,7 +34,76 @@ UTF-8のソースと、日本語・罫線・絵文字を表示できるターミ
 cd drunkspider-prototype
 python3 drunkspider.py --help
 python3 drunkspider.py check ../compat-tests/materials/cafe.dso --strict-unreachable
+python3 drunkspider.py map ../compat-tests/materials/branch.dso
 python3 drunkspider.py run ../compat-tests/materials/cafe.dso
+python3 drunkspider.py check examples/display-spider.dso --coordinate-mode display
+python3 drunkspider.py run examples/display-spider.dso --coordinate-mode display
+```
+
+### 実験的なUnicode表示セル座標
+
+`--coordinate-mode display` は、Unicode表示幅を使う開発用の実験機能です。
+省略時は従来どおり `legacy` で、Unicodeデータや追加パッケージを読み込みません。
+開発ツリーと今後の配布アーカイブでは、必要なUnicode 18.0.0データを
+リポジトリ直下の `unicode-data/18.0.0/` に固定して同梱し、実行時のダウンロードなしで使います。
+各データファイルはSHA-256を検証し、Unicode Licenseはデータと一緒に配布します。
+`DRUNKSPIDER_UNICODE_DATA` を指定した場合は同梱データの代わりに指定先を検証します。
+v0.3ではUnicode 18.0.0を採用しますが、公開済みv0.1/v0.2の互換範囲には含まず、
+正式対応はv0.3の配布・検証完了まで保証しません。
+
+Python版には `graphemeu==0.11.0` が必要です。依存パッケージを事前に導入すれば、
+`display` の実行時にインターネット接続は必要ありません。
+
+```sh
+pip install graphemeu==0.11.0
+python3 drunkspider.py check path/to/program.dso --coordinate-mode display
+```
+
+幅規則は対応範囲を限定した実験です。対応外・幅不明のクラスタはエラーとなり、
+`legacy` へ自動で切り替わりません。診断位置とSpiderCamのソース位置は引き続き
+コードポイント基準です。SpiderCamを `display` で実行すると、端末の描画幅とのずれがありうることを
+最初のフレームで一度案内します。行末直後の診断では、行末境界を `>><<` として表示し、
+存在しない文字を問題箇所にはしません。幅の対象・データの出典と検証範囲は
+[`scripts/unicode-experiment/README.md`](../scripts/unicode-experiment/README.md) を参照してください。
+
+構文記号はソース上のコードポイントをそのまま照合します。結合記号や異体字セレクターを
+`]`・演算子・`☕`・`🕸`に付けても構文記号としては認識せず、既存の構文エラーになります。
+文字列内の結合記号は内容として扱います。
+`display` で道の記号にVS15/VS16が付いた場合は、未定義の表示指定と単独クラスタ要件を
+まとめて診断します。表示列とコードポイント位置を示し、`legacy` の診断は従来どおりです。
+
+`display` の箱幅は、Unicodeエスケープを復元した後の値ではなく、ソース上の記号列から計算します。
+例えば直接書いた `漢` は表示列9〜10を占める1つの幅2クラスタです。一方、
+`\u{6F22}` は8個のASCII文字として幅を計算します。どちらも `run` の出力値は `漢` ですが、
+配置は異なります。次の2例は別々に実行してください。
+
+```text
+[☕ = 0]
+         [start]
+         ↓
+[chirp("漢")]→[end]
+```
+
+列10への接続は `漢` の途中セルなのでエラーです。エスケープ表記では列10が `u` となるため、
+同じ道の位置で接続できます。
+
+```text
+[☕ = 0]
+         [start]
+         ↓
+[chirp("\u{6F22}")]→[end]
+```
+
+同じ箱に幅2の文字が続く場合も、各クラスタの表示列範囲を個別に診断します。
+例えば2つ目の `漢` は表示列11〜12を占め、列12への縦接続は途中セルとして拒否されます。
+
+```text
+[☕ = 0]
+[start]
+↓
+[chirp("漢漢")]
+           ↓
+           [end]
 ```
 
 WindowsでPython Launcherを使う場合、上の `python3` を `py -3.13` に
@@ -42,6 +111,8 @@ WindowsでPython Launcherを使う場合、上の `python3` を `py -3.13` に
 `py -3.13 --version` で使用するバージョンを確認してください。
 
 固定データでの期待出力は `300`・`600`・`900`・`目標達成！閉店します` の4行です。
+ファイル指定なしで `python3 drunkspider.py --version` を実行すると、
+DrunkSpiderの準備版と実験的なUnicode表示版を確認できます。
 `check` は問題がなければ無表示です。固定教材は `../compat-tests/materials/` に
 集約しています。これらのファイルは変更せず、
 自分で遊ぶときは `examples/cafe.dso` を編集して `run` してください。
@@ -67,8 +138,9 @@ ZIPを展開すると `drunkspider-v0.1-preview/` の中に仕様書と
 
 著作権表示は **Copyright (c) 2026 Parot@A.**、
 ライセンスは [MIT License](LICENSE) です。同梱のソース・教材・テスト・
-ドキュメント（全体仕様メモを含む）に適用します。著作権表示と許諾表示を
-保持する条件で改変・再配布・商用利用を認め、無保証で提供します。
+ドキュメント（全体仕様メモを含む）に適用します。Unicode公式データには別途
+`unicode-data/18.0.0/LICENSE.txt` のUnicode Licenseが適用されます。
+それぞれの著作権表示と許諾表示を保持する条件で再配布します。
 
 ZIPには実行器・README・LICENSE・テスト・固定データ・初期教材・仕様書を
 入れます。新しい試用用ZIPにはトップREADMEと試用案内も含めます。
@@ -144,13 +216,53 @@ CLIは指定されたソースファイルを読み込むため、拡張子が `
 
 ```sh
 python3 drunkspider.py check examples/cafe.dso
+python3 drunkspider.py map examples/branch.dso
 python3 drunkspider.py run examples/cafe.dso
 python3 drunkspider.py run examples/cafe.dso --spidercam
 python3 drunkspider.py run examples/cafe.dso --spidercam-step
 python3 drunkspider.py check examples/cafe.dso --strict-unreachable
 ```
 
-`chirp`だけが標準出力を使い、診断・警告・SpiderCamは標準エラーを使います。
+`map` は元図を行番号付きで表示し、実行箱のソース列・接続元・接続先を一覧にします。
+この列番号はUnicode表示セルではなくコードポイント位置です。`map` は実行しません。
+到達不能な箱は一覧に `[unreachable]` と表示し、従来どおり警告も標準エラーへ出します。
+これは準備ツリーに追加したコマンドで、v0.2.0既存配布物の機能ではありません。
+`chirp`だけが実行時の標準出力を使い、診断・警告・SpiderCamは標準エラーを使います。
+`check`・`run` の `--no-source-context` は診断・警告のソース行と目印を省きます。
+`display` で箱の表示幅を判定できない場合も、位置と原因となった箱のコードポイント一覧は残ります。
+幅不明の箱がある行が箱と空白だけで、隣接行に矢印・ワイヤがない場合は、
+独立して判定できる途中セル接続エラーもソース順に併記します。安全に判定できない場合は、
+幅不明の箱より後ろの位置を推測しません。
+一覧は元の順序と重複を保ち、最大16個を `U+` と大文字の16進数で示します。
+残りがあれば省略した個数も表示します。
+幅不明の理由が未割り当て・私用文字・非文字のいずれかと分かる場合は、その分類も診断に含めます。
+未割り当て文字の直後に未定義のVS15/VS16が続く場合は、両方の理由を一つの診断に示します。
+この一覧からソースの一部を推測できるため、完全な秘匿機能ではありません。
+診断とSpiderCamの外部由来の文字列は、項目ごとに `[raw] "..."` または `[escaped] "..."`
+で表示します。引用符とバックスラッシュは常にエスケープし、制御文字などを可視化した項目は
+`[escaped]` になります。対象にはC0/C1制御文字、DEL、Unicode 18.0.0のBidi_Control、
+U+2028・U+2029・U+200B・U+FEFFが含まれます。`chirp` のプログラム出力は変換しません。
+POSIX環境でファイル名に不正なUTF-8バイトが含まれる場合、その各バイトを大文字の `\xNN` 形式で示し、項目を `[escaped]` とします。有効なUTF-8部分は保持します。
+SpiderCamではソース内の変換対象を見つけると、標準エラーに一度だけ案内を表示します。
+この安全表示はプログラム出力には適用されず、出力に端末制御文字が含まれる可能性があります。
+ソースファイルの末尾に改行がなくても、有効なマップはそのまま点検・実行できます。
+末尾改行がある場合も実行結果は同じです。構文が途中で終わる場合は、ファイル末尾を診断位置として報告します。
+ソース行を表示する場合、ラベル・引用符・エスケープ・省略表示を含む項目全体をUTF-8バイト512バイト以内に収めます。
+省略候補では、前後の文脈を表示した合計バイト数を最大化し、合計が同じなら左右の差を最小化し、それも同じなら左側の文脈を優先します。
+省略した側は引用符の外に `[truncated: left]`・`[truncated: right]`・`[truncated: left,right]` を表示します。
+省略が必要なソース行に非ASCII文字が含まれ、境界を安全に確定できない場合は行と目印を省略します。
+位置・原因・ヒントは残り、ファイル名や診断文にソース由来の内容が含まれます。
+SpiderCamのソース表示も隠さないため、秘密情報を保護する機能ではありません。
+実行前の警告は標準エラーへの書き込みとflushを確認してから実行を開始します。
+書き込みやflushに失敗した場合は実行を開始せず非正常終了します。
+内部の終了コードは1ですが、Pythonの終了処理で再flushにも失敗すると120になる場合があります。
+標準エラーが使えない場合、失敗の詳細を通知できないことがあります。
+出口ラベルの `true`・`false` を隣り合う文字の入れ替えで間違えた場合は、
+推測として候補を示します。前後の余分な半角スペースには、除去するヒントと
+最初の余分な空白の位置を示します。いずれも自動修正はしません。
+不明な命令名についても、置き換え後の箱が構文上有効な場合に限り、
+`chirp`・`while`・`start`・`if`・`end`・`web` の候補を推測として示します。
+候補は箱や道の実行成功を保証しません。
 計算で大きくなった整数は、Pythonの整数文字列変換の桁数制限を変更せずに
 `chirp` とSpiderCamで表示します。整数リテラルの34桁制限は変わりません。
 出力先の文字コードで表せない文字など、`chirp` の出力に失敗した場合は
@@ -427,8 +539,634 @@ OS・アーキテクチャ・Pythonバージョン（分かる範囲で）：
 - 計算は単一加算のみ。減算・乗算・複合式、文字列変数・連結は未対応。
 - `check`は実行しないため、実行経路上の未定義変数や☕切れは検出しません。
 - GUI飼育箱・入力・関数・並行処理・観察履歴は未対応。
+  Python開発ソースの実験オプションで使える関数・文字列入力は、下記の別枠です。
   SpiderCamは箱単位のCLI観察で、道上アニメーションではありません。
+- 開発ソースでは、行頭の `weave`・`publish`・`function` 宣言をキーワード位置付きの未対応エラーとして拒否します。
+  禁止文字検査後、☕宣言やマップ解析より先に検査し、`check`・`map`・`run` は終了コード2で停止します。
+  コメントや箱内文字列は対象外です。依存ファイルは読み込まず、略語 `wb`・`pb` も読み替えません。
 - 位置付き診断は全エラーで統一されておらず、☕は実行時間やメモリの上限ではありません。
+
+### 開発用：同一ファイルの同期関数
+
+開発ソースでは `--experimental-functions` を使い、同期関数を試せます。Python版はこの節の機能を実装し、Rust開発版は必須の数値引数・数値戻り値を持つ基本部分から段階的に対応しています。実験機能であり、公開版の対応保証には含みません。Rust版の現在の範囲と制限は [Rust実験版のREADME](../drunkspider-rust-experiment/README.md#実験的な数値関数) を参照してください。
+
+```sh
+python3 drunkspider.py check examples/functions.dso --experimental-functions
+python3 drunkspider.py map examples/functions.dso --experimental-functions
+python3 drunkspider.py run examples/functions.dso --experimental-functions
+python3 drunkspider.py run examples/functions.dso --experimental-functions --spidercam-step
+python3 drunkspider.py run examples/shared_function_values.dso --experimental-functions
+python3 drunkspider.py run examples/local_functions.dso --experimental-functions
+python3 drunkspider.py run examples/string_function_values.dso --experimental-functions
+python3 drunkspider.py run examples/boolean_function_conditions.dso --experimental-functions
+python3 drunkspider.py run examples/boolean_function_negated_chirp.dso --experimental-functions
+python3 drunkspider.py run examples/function_comparison_conditions.dso --experimental-functions
+python3 drunkspider.py run examples/function_comparison_assignment.dso --experimental-functions
+python3 drunkspider.py run examples/boolean_function_comparison_return.dso --experimental-functions
+python3 drunkspider.py run examples/function_comparison_return.dso --experimental-functions
+python3 drunkspider.py run examples/boolean_function_logical_return.dso --experimental-functions
+python3 drunkspider.py run examples/return_function_call.dso --experimental-functions
+python3 drunkspider.py run examples/automatic_local_functions.dso --experimental-functions
+python3 drunkspider.py run examples/default_functions.dso --experimental-functions
+```
+
+教材は入れ子の `twice(21)` / `add(left, right)` を実行して `42` を出力します。簡単な記述例：
+
+```text
+[☕ = 0]
+function add(left, right) returns
+[function start]→[return left + right]
+
+[start]→[web answer = add(20, 22)]→[chirp(answer)]→[end]
+```
+
+- `--experimental-functions` では文字列と真偽値も引数・戻り値にできます。例えば `greet("Alice, Bob")` に `"Hello, " + name + "!"` を返させたり、`echo(true)` のように真偽値を受け渡したりできます。引数・戻り値の式は整数・文字列・変数を `+` で左結合に連ねられ、複数項の加算式全体や加算項を括弧で囲めます（`echo((1 + 2 + 3))`、`echo(1 + (2 + 3))`、`[return left + (right + 1)]`）。戻り値式では値返し組み込み関数も使えます。関数呼び出しと組み込み呼び出しの引数全体も、`echo((value))` のように括弧で囲めます。真偽値は加算できません。引用符内のカンマは引数区切りになりません。引数式の中に別のユーザー定義関数呼び出しを入れ子にする形式は対象外です。
+- 既定値には整数・文字列・真偽値を使え、`+` の連鎖では前の引数・共有変数を参照できます。加算項は`amount = 1 + (base + 1)`のように括弧でグループ化でき、式全体の括弧も重ねられます。単一値だけを囲む形式や値返し組み込みを含む既定値は未対応です。連鎖加算の各項は整数または文字列です。
+- `returns` 関数では、完全なreturn値式を外側の括弧で囲めます（例：`[return ((value))]`、`[return (toNumber(value))]`）。括弧は式全体を囲む場合に限り、重ねて使えます。これは加算式への関数呼び出し埋め込みなどを追加するものではありません。
+- 戻り値のある関数は `[chirp(greet("Alice"))]` のように直接出力できます。直接呼び出し全体は `[chirp((greet("Alice")))]` や `[answer = (greet("Alice"))]` のように括弧で囲め、条件でも `[if((ready()))]` と書けます。関数内の `[return relay(value)]` と `[return (relay(value))]`、真偽値結果を否定する `[return !ready()]` / `[return !(ready())]` のような直接return呼び出しも使えます。否定対象が真偽値でない場合は実行時エラーです。ユーザー関数呼び出しはreturnの単一比較の片側にも1回だけ使えますが、呼び出し引数内、論理式・加算式、既定値への埋め込みは未対応です。
+- [string_function_values.dso](examples/string_function_values.dso) は、カンマを含む文字列を `greet` に渡し、前の引数を参照する文字列既定値と連結を使います。その値を `relay` のローカル変数経由で返します。
+- [boolean_function_values.dso](examples/boolean_function_values.dso) は、真偽値の引数・戻り値・既定値を直接 `chirp` へ渡して出力します。
+- 真偽値を返す関数は `[if(ready())]` / `[while(ready())]` の条件として直接呼び出せます。`[if(!ready())]` のように結果を否定でき、`[if((ready()))]` や `[if(!((ready())))]` のように呼び出し全体を括弧で囲む形式にも対応します。引数・関数名・戻り値の有無は実行前に検査し、戻り値が真偽値でない場合は実行時エラーになります。`while` の真分岐では通常どおり☕を1つ消費します。例は [boolean_function_conditions.dso](examples/boolean_function_conditions.dso) を参照してください。
+- 真偽値関数の否定結果は `[flag = !ready()]` のように変数へ代入したり、`[chirp(!ready())]` で直接表示したりできます。ローカル・共有代入の規則を保ち、戻り値が真偽値でない場合は実行時エラーです。[boolean_function_negated_chirp.dso](examples/boolean_function_negated_chirp.dso) は `false`・`true` を出力します。
+- 比較条件では、1つの関数呼び出しを左右どちらか一方の比較値に使えます（例：`[if((score()) > 3)]`、`[if(3 < (score()))]`）。呼び出し全体だけでなく比較式全体も `[if((score() > 3))]` のように括弧で囲めます。既存の関数名・引数検査と比較の値型・演算規則を使います。1つの比較に関数呼び出しを複数置く形式や、連鎖比較への埋め込みは未対応です。例は [function_comparison_conditions.dso](examples/function_comparison_conditions.dso) を参照してください。
+- 比較結果も `[matched = (score()) > 3]` や `[matched = ((score() > 3))]` のように変数へ代入できます。`[matched = !((score() > 3))]` のような比較全体の否定も使えます。代入先は通常の共有・ローカル規則に従い、右辺で関数を呼び出す場合も比較の左辺を先に評価します。例は [function_comparison_assignment.dso](examples/function_comparison_assignment.dso) を参照してください。
+- 同じ比較結果は `[chirp((score()) > 3)]` や `[chirp((score() > 3))]` のように直接表示でき、比較の型検査と左から右の評価順を保ちます。比較値として使う関数呼び出し全体と比較式全体の両方を括弧で囲めます。複数の関数呼び出しや連鎖比較への埋め込みは未対応です。
+- `returns` 関数は `[return value > limit]` や `[return ((value > limit))]` のように比較結果を返せます。比較の片側でユーザー定義関数を1回呼び出す形式（`[return (score()) > limit]`、`[return ((score() > limit))]`、`[return limit < (score())]`）に加え、値返し組み込みも比較値に使えます（`[return ((length(text)) > minimum)]`、`[return maximum >= (length(text))]`）。複数項の加算式全体も括弧で囲んで比較値にでき、`[return (length(text) + 1) >= minimum]` や `[return ("co" + text) == "coffee"]` のように書けます。比較全体の否定にも対応し、通常の比較と同じ型規則・左から右の評価順を使います。複数のユーザー定義関数呼び出しや連鎖比較への埋め込みは未対応です。例は [boolean_function_comparison_return.dso](examples/boolean_function_comparison_return.dso) と [function_comparison_return.dso](examples/function_comparison_return.dso) を参照してください。
+- `returns` 関数は `[return (value >= low) && (value <= high)]` のような複合論理式、`[return !value]` や `[return !containsText(text, "coffee")]` のような真偽値の否定も返せます。`&&` / `||` の短絡評価と真偽値チェックを維持します。論理式内にユーザー定義関数呼び出しを埋め込む形式は未対応です。例は [boolean_function_logical_return.dso](examples/boolean_function_logical_return.dso) を参照してください。
+- `[return relay(value)]` のように別の戻り値関数を直接呼び、その結果を返せます。真偽値関数には `[return !ready()]` と `[return !(ready())]` の否定も使えます。呼び出し先・引数個数・戻り値の有無はコンパイル時に検証し、否定対象の型は実行時に検査します。既存の呼び出しスタックと深度上限を適用します。例は [return_function_call.dso](examples/return_function_call.dso) を参照してください。
+- 関数定義は☕宣言の後、メインマップの前に置きます。各関数のマップは独立し、入口は `[function start]` です。メインマップの最初の行は `[start]` の箱から始めてください。関数とメインの境界より前にメイン用の線だけを配置する形式は扱いません。
+- 定義順に関係なく呼び出せます。引数の個数・関数名・戻り値の有無は実行前に検査し、未使用関数も検査します。引数と戻り値には整数・文字列・真偽値を使えます。複数の `+` は整数加算または文字列連結として左結合で評価し、真偽値は加算できません。
+- `function add(n, amount = 1)` のような数値、または `function greet(name, message = "Hello, " + name + "!")` のような文字列の既定値を末尾の引数に設定できます。省略した引数だけを呼び出しごとに左から評価し、前に確定した引数・共有変数・`+` の連鎖を使えます。裸の名前は前の引数を優先し、`web name` は共有値を明示します。現在・後続の引数への裸の参照はコンパイルエラーですが、同名の共有値への `web name` 参照は許可します。既定値で関数を呼び出すことはまだできません。
+- 既定値は呼び出し元の引数・ローカルや、呼び出し先のローカルを参照しません。評価失敗時は宣言行の既定値位置と引数名を表示して、関数本体の開始前に停止します。SpiderCamの関数入口では引数が確定済みで、既定値用の一歩送りは追加しません。`default_functions.dso` は省略・明示指定・共有値の変更を試して `21`・`42`・`21`・`41` を出力します。
+- 数値・文字列・真偽値の引数は呼び出しごとに独立し、同名の共有変数を隠します。通常代入は引数を更新し、`web` / `🕸` 付きの代入は共有変数を更新します。明示的な共有変数代入の右辺では、代入先と同名の裸の識別子も共有変数を読み、他の名前は通常の名前解決に従います。戻り値代入に使う関数の引数式でも同じ規則です。
+- `web name` は引数に隠された共有変数を明示的に読みます。代入の右辺・比較の両辺・`chirp`・関数引数・return式で利用でき、`+` の連鎖にも使えます。共有変数が未初期化なら、同名の引数があっても実行時エラーです。`shared_function_values.dso` は引数20と共有値10を読み分け、共有値だけを11へ更新して `20`・`10`・`11`・`11` を順に出力します。
+- `[local temp = expression]` と `[local answer = function(...)]` でローカル変数を宣言できます。式による宣言は整数・真偽値・文字列を保存でき、関数の引数・戻り値・既定値も同じ3種類を使えます。メインと関数の各呼び出しで独立し、入れ子呼び出しから戻ると呼び出し元の値へ復帰します。`local_functions.dso` は `2`・`11`・共有値の `100` を出力します。
+- ローカル名は、初期化箱が到達不能でも、そのマップ全体で同名の共有変数を隠します。初期化前の通常代入はローカル値を設定できますが、未設定のまま読むとエラーです。`web name` なら共有値を読み書きできます。同じローカル名の複数宣言や、引数・予約語との衝突はコンパイルエラーです。
+- ローカルの初期値式で宣言先と同名の名前を読む場合、既にあるローカル値を使い、まだなければ同名の共有値を使います。両方なければ初期値評価中の読み取りとしてエラーを表示します。ループで同じ初期化箱へ戻ると再評価します。初期値式・呼び出しが成功するまで代入を完了しません。
+- 共有変数名は、メインで明示 `local` に束縛されない通常の代入先・入力先と、全マップで `web` / `🕸` を付けた代入先・`web` を付けた入力先・`web name` の参照先から、実行前に収集します。戻り値の代入先や、未使用関数・到達不能箱も対象です。コメント・文字列・読むだけの裸の名前は収集しません。
+- 関数内で引数・明示ローカル・共有変数名のいずれにも当たらない通常の代入先・入力先は、自動ローカルになります。戻り値の代入先も含み、各呼び出しで独立します。初回代入・入力の受け取り前に読むとエラーになり、自己参照の初回代入にも共有値へのフォールバックはありません。明示 `local` のある名前への通常代入は、そのローカルを更新します。`automatic_local_functions.dso` は入れ子と繰り返し呼び出しで `32`・`5`・メインのローカル値 `100` を出力します。
+- `returns` 関数は `[return expression]` で値を返します。値なしの関数は `[return]` または `[end]` で復帰します。戻り値の受け取りは代入箱で行い、呼び出し箱の出口へ進みます。戻り値を受け取らず破棄しても構いません。
+- 呼び出し自体は☕を消費しません。再帰を含む同時呼び出し256回まで許可し、257回目は実行時エラーになります。これは実行時間・メモリの隔離を保証する機能ではありません。
+- `map` は各関数を別表示します。SpiderCamは関数名・元ファイルの位置・引数を含む変数を示し、関数入口とreturn箱でも一歩送りできます。関数内の `[end]` は追加入力なしで復帰し、`finished` はメインの正常終了時だけ表示します。関数内の到達不能箱も厳格検査の対象です。
+- `weave` / `publish`、リストの引数や戻り値、直接の `chirp(function(...))` 以外で関数呼び出しを含む式・既定値、並行処理は未対応です。代入先として収集されない関数内の読み取り専用の名前は、共有変数として読みます。`local` と `web name` 式も実験オプションが必要で、オプションなしの動作は変えません。
+
+### 開発用：プログラムへの文字列入力
+
+Pythonの `--experimental-functions` では `[eat 🪰 as food]` または `[eat fly as food]` を使えます。
+`fly` は小文字のみの予約語で、変数名・関数名・入力先には使えません。
+`input`・`done` の出口をそれぞれ1本、別の辺から接続してください。
+通常は標準入力の1行を文字列として受け取り、改行を除いて `food` に保存して `input` 側へ進みます。
+空行は空文字列の入力であり、EOFとは区別します。改行なしの最終行も受け取ります。
+EOFは `done` 側へ進み、受け取り先を作成・更新しません。EOF後の再入力も待たずに `done` へ進みます。
+
+```sh
+python3 drunkspider.py run examples/input_functions.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_functions.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+```
+
+`input_functions.dso` は同じ入力元を3回読み、教材の2行を渡すと
+`first fly`・`1`・`second fly`・`1`・`done`・`0` を順に出力します。
+ファイル指定なしなら、端末入力やパイプから同じように読めます。
+
+- `--input-file` は `run --experimental-functions` 専用で、UTF-8として読みます。読み込み失敗は明示的に報告し、空入力として代用しません。`check`・`map` はプログラム入力を読みません。
+- 入力箱を含むプログラムと `--spidercam-step` を併用する場合、操作用の標準入力と混ざらないよう `--input-file` が必須です。指定がなければ実行前にエラーにします。自動表示の `--spidercam` にはこの制約はありません。
+- 入力先は通常代入と同じく、引数・明示ローカル・自動ローカル・共有変数へ解決します。`[eat 🪰 as web food]` または `[eat fly as web food]` で共有変数を明示できます。メインの通常入力先と全マップの明示共有入力先も、共有変数名の収集に含めます。
+- 受け取った文字列は通常代入でコピーでき、`chirp(food)` で出力できます。SpiderCamでは制御文字を安全表示しますが、プログラム出力はそのままです。整数への明示変換・文字列どうしの連結・if/whileでの比較・実験関数への文字列引数や文字列戻り値は下記の実験で使えます。文字列のまま数値を要求する処理へ渡すと位置付きエラーになります。
+- 入力箱も既存の座標規則に従います。教材は🪰より前の位置に左・下の出口を接続し、既定のlegacyモードで動きます。🪰の右側の線を使う配置は、外部Unicodeデータ等を準備した既存の `--coordinate-mode display` が必要です。端末の表示幅との一致は保証しません。
+- 並行クモへの入力配分、中断時の待ち行列、小数・指数表記への変換は未対応です。通常モード・Rust版・配布版の対応保証には含めません。
+
+### 開発用：整数への明示変換
+
+Pythonの `--experimental-functions` では `[number = toNumber(food)]` と
+`[valid = canConvertToNumber(food)]` を使えます。引数は1つで、整数値・変数・
+加算式・文字列リテラルを指定できます。戻り値は通常の代入先ルールに従い、
+`local` と `web` / `🕸` の指定も使えます。ユーザー定義関数呼び出しは引数に使えません。
+
+- 整数値の変換は同じ値を返します。文字列は全体を判定し、ASCII数字、任意の先頭符号 `+` / `-`、符号を除いて最大34桁の整数表記だけを受け付けます。`0`・`+0`・`-0` はすべて整数の `0` です。
+- 先頭ゼロの複数表記、前後の空白、空文字列、Unicode数字、桁区切り、小数、指数表記は拒否します。末尾ゼロにより正確に表せる値でも、文字列の数字列が35桁以上ならこの実験では拒否します。将来仕様の十進34桁精度による一般の変換とは別の制限です。
+- `canConvertToNumber` は同じ変換規則で `true` / `false` を返し、真偽値を渡した場合は `false` です。`toNumber` の失敗は箱の位置と対応形式を示す実行時エラーで、代入や次の箱へは進みません。
+- 真偽値は `true` / `false` として保存・コピー・chirp・SpiderCam表示できます。`[if(valid)]` や `[if(canConvertToNumber(food))]` で分岐でき、`while` でも使えます。`while` の真側は従来どおり☕を消費します。
+- 真偽値はユーザー定義関数の引数・戻り値・既定値に渡せますが、数値として加算・順序比較することはできません。真偽値の `==` / `!=` は下記の比較実験、単一値への `!` はNOT実験、複数条件の組み合わせはAND/OR実験で扱います。比較値には複数の加算式を使えますが、ユーザー定義関数呼び出しを含む式や既定値、小数・指数表記の変換は未対応です。
+
+```sh
+python3 drunkspider.py run examples/input_numbers.dso --experimental-functions \
+  --input-file examples/input_number.txt
+python3 drunkspider.py run examples/input_numbers.dso --experimental-functions \
+  --input-file examples/input_number.txt --spidercam-step
+```
+
+`input_numbers.dso` は入力を確認してから変換し、教材の `41` は整数の `41` として出力します。
+`-12` も変換でき、不正な入力は `not integer`、EOFは `done` と表示します。
+通常モード・Rust版の対応範囲は変えません。
+
+### 開発用：文字列への明示変換
+
+Pythonの `--experimental-functions` では `[text = toString(value)]` を使えます。
+引数は1つの整数値・真偽値・文字列で、変数・加算式・文字列リテラルを指定できます。
+整数は通常表記、真偽値は `true` / `false`、文字列はその内容を返します。
+`toString` 自体は出力も末尾の改行の追加も行わず、保存した値を `chirp(text)` で出力できます。
+
+```sh
+python3 drunkspider.py run examples/string_conversion.dso --experimental-functions
+python3 drunkspider.py run examples/string_conversion.dso --experimental-functions --spidercam-step
+```
+
+`string_conversion.dso` は関数内の自動ローカルとメインの明示ローカルへ文字列を保存し、
+`42`・`true`・`42`・`false` を順に出力します。
+
+- 返す文字列の上限は固定の10,000 Unicodeコードポイントです。ちょうど上限ならそのまま返し、超えた場合だけ先頭9,999コードポイントと `…` を返します。省略記号も上限に含みます。UTF-8バイト数や画面上の文字幅では数えず、書記素クラスタを分割しない保証はありません。
+- 入力文字列は変更せず、上限を超える入力全体をコピーしてから省略することもしません。整数・真偽値の表記は既存のchirp・SpiderCamと共有します。変換後の文字列を再び `toString` に渡しても、省略記号を重ねません。
+- `local`・引数・自動ローカル・`web` / `🕸` への代入先ルールは既存の変換と同じです。変換先も共有名・自動ローカルの収集対象とし、リテラル内の `web` は共有名として読み替えません。
+- `"42"` は数値の `42` とは別の型です。数値として使う場合は `toNumber` で再変換してください。文字列を真偽値や数値へ暗黙変換しません。
+- リスト、小数・指数表記の数値型、ユーザー定義関数呼び出しを含む式や既定値、上限の設定変更は未対応です。この上限は `toString` にだけ適用し、既存のchirpの出力やプログラム入力の長さは変更しません。通常モード・Rust版も変更しません。
+
+### 開発用：文字列の保存と連結
+
+Pythonの `--experimental-functions` では `[text = "coffee"]` のような文字列リテラルの
+代入と、複数の `+` をつないだ加算式を使えます。各 `+` の片側には値を返す組み込みも使えます。
+代入・`chirp`・値を返す組み込みの引数で同じ式を使い、`canConvertToNumber` を
+直接使うif/while条件にも対応します。
+
+```text
+[☕ = 0]
+[start]→[text = toString(42)]→[message = "score: " + text]→[chirp(message)]→[end]
+```
+
+- `+` は整数どうしなら従来の数値加算、文字列どうしなら連結です。複数の `+` は左から順に評価します。文字列と整数・真偽値を混ぜた加算は、代入前に箱の位置付きエラーになります。必要な変換は `toString` / `toNumber` で明示してください。
+- リテラル内の `+` は文字です。`"a+b" + "+c"` は `a+b+c` になります。既存の引用符・バックスラッシュ・改行・Unicodeのエスケープを両辺で検査・復元します。
+- `[chirp("score: " + text)]`、`[number = toNumber("4" + "2")]`、`[shown = toString(prefix + text)]`、`[chirp("score: " + toString(42))]`、`[label = "score: " + toString(40) + "+" + toString(2)]` も使えます。複数の `+` は左結合です。組み込み呼び出しを含む加算式は代入・chirp・組み込み引数・比較値に使え、加算式全体を括弧で囲んで代入・chirpすることもできます。比較値の加算式全体は`(1 + 2 + 3) == 6`のように括弧で囲めますが、単一値だけを囲む形式は対象外です。ユーザー定義関数呼び出しは対象外です。
+- 引数・明示ローカル・自動ローカル・共有変数の読み取りと代入先の規則は維持します。リテラル内の `web temp` は共有参照とせず、文字列の右側にある `web name` は明示共有参照として収集します。
+- 連結結果は省略せず、元の入力も変更しません。長さによる省略は `toString` に渡したときだけ、固定10,000 Unicodeコードポイントの規則で行います。連結結果を直接 `chirp` した場合は全内容を出力します。
+- ユーザー定義関数は整数・文字列・真偽値の引数・戻り値・既定値に対応します。文字列比較・連鎖比較・単一値の否定・AND/ORの連鎖は下記の実験で扱います。文字列補間、通常モード・Rust版にはこの実験を広げません。
+
+```sh
+python3 drunkspider.py run examples/string_concatenation.dso --experimental-functions
+python3 drunkspider.py run examples/string_concatenation.dso --experimental-functions --spidercam-step
+python3 drunkspider.py run examples/builtin_addition.dso --experimental-functions
+python3 drunkspider.py run examples/addition_chain.dso --experimental-functions
+```
+
+[string_concatenation.dso](examples/string_concatenation.dso) は関数内の自動ローカルと
+メインの明示ローカルを使い、`score: 42`・`coffee time`・`42` を順に出力します。
+[addition_chain.dso](examples/addition_chain.dso) は括弧付き加算式の代入・`chirp`も確認でき、`score: 40+2`・`42`・`6`・`coffee` を出力します。
+
+### 開発用：入力文字列の前後空白を取り除く
+
+Pythonの `--experimental-functions` では `[cleaned = trim(food)]` を使えます。
+引数は1つの文字列で、変数・文字列リテラル・文字列どうしの加算式に対応します。
+値だけを返し、出力や改行は追加しません。代入先を省略した `[trim(food)]` も使えます。
+
+```text
+[☕ = 0]
+[start]→[food = " 42 "]→[cleaned = trim(food)]→[number = toNumber(cleaned)]→[chirp(number)]→[end]
+```
+
+- 前後に連続する Unicode 18.0.0の `White_Space` 対象25文字だけを取り除きます。ASCIIの空白・タブ・改行、NBSP、全角空白などが対象です。内部の空白は変えず、空文字列や空白だけの文字列は空文字列になります。
+- 対象はPython標準の空白判定や画面上の幅ではなく、[Unicodeの公式PropList](https://www.unicode.org/Public/18.0.0/ucd/PropList.txt) に合わせた固定集合です。U+001C〜U+001F、U+180E、ゼロ幅空白U+200B、BOMのU+FEFFは取り除きません。実行時のデータ取得や追加依存は不要で、言語全体のUnicode版の正式採用を決めるものではありません。
+- 元の入力、内部の空白、結合文字や絵文字の並びは保持し、Unicode正規化や長さによる省略は行いません。`toString` の固定10,000コードポイント上限とは別の処理です。
+- 整数・真偽値を渡すと、代入前に箱の位置付きエラーになります。文字列への変換が必要なら別の箱で `toString` を使ってください。ローカル・引数・共有変数の名前解決と代入先ルールは既存の組み込みと同じです。
+- `toNumber` / `canConvertToNumber` 自体の厳密な整数判定は変えません。`" 42 "` はそのままでは変換不可で、明示的に `trim` してから変換します。空白を取り除いても空文字列や不正な整数表記は変換できません。
+- `trim` は実験モードでだけ予約します。値を返す組み込みの入れ子呼び出しはサポート対象の式・引数で使えます。ユーザー定義関数呼び出しを含む式・既定値、通常モード・Rust版への拡張は未対応です。
+
+```sh
+python3 drunkspider.py run examples/input_trim.dso --experimental-functions \
+  --input-file examples/input_trim.txt
+python3 drunkspider.py run examples/input_trim.dso --experimental-functions \
+  --input-file examples/input_trim.txt --spidercam-step
+```
+
+[input_trim.dso](examples/input_trim.dso) は入力をtrimし、変換可能か判定してから整数にします。
+[input_trim.txt](examples/input_trim.txt) の全角空白付きの `42` は `42` と出力され、
+不正入力や空行・空白だけの入力は `not integer`、EOFは `done` と表示します。
+
+### 開発用：文字列の長さを数える
+
+Pythonの `--experimental-functions` では `[count = length(text)]` を使えます。
+引数は1つの文字列で、変数・文字列リテラル・文字列どうしの加算式に対応します。
+0以上の整数を返し、出力や改行は追加しません。結果を捨てる `[length(text)]` も使えます。
+
+```text
+[☕ = 0]
+[start]→[text = "coffee"]→[count = length(text)]→[chirp(count)]→[end]
+```
+
+- 長さはUnicodeコードポイント数です。UTF-8バイト数、UTF-16コード単位数、表示セル数、書記素クラスタ数ではありません。空文字列は0、`"あ"` や `"🕷"` は1、`"e\u{301}"` と `"🕷\u{FE0F}"` は2です。
+- 空白・改行・結合文字・ゼロ幅の文字もそれぞれ数え、元の文字列を変更しません。入力の改行除去、trimの空白除去、toStringの省略は別の処理です。10,000コードポイントを超える元の入力も、その全体の長さを返します。
+- 結果は通常の整数として保存・加算・数値関数の引数や戻り値・SpiderCam表示に使えます。条件に使うときは、別の箱で結果を保存してから `[if(count == 0)]` のように明示的に比較してください。整数を真偽値として暗黙変換しません。
+- 整数・真偽値を引数に渡すと、代入前に箱の位置付きエラーになります。必要なら別の箱で `toString` を使ってから数えてください。引数・ローカル・共有変数の名前解決と代入先ルールは既存の組み込みと同じです。
+- 組み込み名・構文解析・予約語は同じ組み込み一覧から定義します。`length` は実験モードでだけ予約し、通常モードの同名変数は変えません。
+- 今回は文字列専用です。リストの長さ、比較内のユーザー定義関数呼び出し、通常モード・Rust版への拡張は未対応です。組み込みの入れ子呼び出しと、組み込みをオペランドにする加算式は、比較・組み込み引数・chirpなど各実験の対応範囲で使えます。比較の左右に値を返す組み込みを使う方法は上記の比較実験を参照してください。追加依存やUnicodeデータの準備は不要です。
+
+```sh
+python3 drunkspider.py run examples/input_length.dso --experimental-functions \
+  --input-file examples/input_trim.txt
+python3 drunkspider.py run examples/input_length.dso --experimental-functions \
+  --input-file examples/input_trim.txt --spidercam-step
+```
+
+[input_length.dso](examples/input_length.dso) は元の入力とtrim後の長さを順に出力します。
+既存の [input_trim.txt](examples/input_trim.txt) を使うと `4`・`2`、
+空行なら `0`・`0`、EOFなら `done` と表示します。
+
+### 開発用：文字列に含まれるかを調べる
+
+Pythonの `--experimental-functions` では `[found = containsText(text, part)]` を使えます。
+文字列2つを受け取り、部分文字列が含まれるかを `true` / `false` で返します。
+出力や改行は追加せず、結果を捨てる `[containsText(text, part)]` も使えます。
+
+```text
+[☕ = 0]
+[start]→[text = "coffee"]→[found = containsText(text, "fee")]→[chirp(found)]→[end]
+```
+
+- 各引数には変数・文字列リテラル・文字列どうしの加算式を指定できます。例えば `containsText("a,b" + ",c", "," + "c")` は `true` です。引用符内のカンマは引数を分けず、エスケープは各引数で検査・復元します。
+- 大小文字を区別した、コードポイント列の連続一致です。空文字列は空文字列自身を含むどの文字列にも含まれます。Unicode正規化、書記素クラスタ単位の検索、ワイルドカードや正規表現の検索は行いません。
+- 元の文字列を変更せず、長い入力も全体を検索します。toStringで省略した値を渡す場合は、その省略後の文字列だけを検索します。
+- `[if(containsText(text, part))]` / `[while(containsText(text, part))]` に直接使え、保存した真偽値でも分岐できます。whileの真側は従来どおり☕を消費します。
+- 引数は左から評価・型検査し、整数や真偽値は暗黙変換しません。失敗は箱の位置付きエラーで、代入や分岐先へ進みません。必要なら別の箱で `toString` を使ってください。
+- 引数・ローカル・共有変数の名前解決と代入先ルールを両引数に適用します。文字列内の `web name` は共有参照とせず、両引数の実際の明示共有参照を収集します。
+- 組み込みの必要引数個数を一覧で検査し、既存の1引数組み込みの規則は維持します。`containsText` は実験モードでだけ予約します。組み込みの入れ子呼び出しは値を返す組み込みの引数として比較・predicate・chirpで使えます。ユーザー定義関数呼び出しを含む式・既定値、通常モード・Rust版への拡張は未対応です。
+
+```sh
+python3 drunkspider.py run examples/input_contains.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_contains.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+```
+
+[input_contains.dso](examples/input_contains.dso) は入力に `"fly"` が含まれるかを直接ifで判定します。
+既存の [input_food.txt](examples/input_food.txt) なら `fly found`、
+含まれない入力や空行なら `no fly`、EOFなら `done` と表示します。
+
+### 開発用：文字列の先頭・末尾を調べる
+
+Pythonの `--experimental-functions` では `[found = startsWith(text, part)]` と
+`[found = endsWith(text, part)]` を使えます。文字列2つを受け取り、指定した文字列で
+始まる／終わるかを `true` / `false` で返します。出力や改行は追加しません。
+
+```text
+[☕ = 0]
+[start]→[filename = "coffee.dso"]→[valid = endsWith(filename, ".dso")]→[chirp(valid)]→[end]
+```
+
+- 大小文字を区別したコードポイント列の一致です。空の `part` はどの文字列に対しても `true` です。空白除去・Unicode正規化・書記素クラスタ単位の比較・ワイルドカードや正規表現の検索は行いません。
+- `containsText` と同じ2引数解析・型検査・スコープ規則を使います。両引数は変数・リテラル・文字列どうしの加算式に対応し、引用符内のカンマを保持します。整数や真偽値は暗黙変換せず、左から評価・型検査して箱の位置付きエラーにします。
+- if/whileで直接呼び出せ、保存した真偽値でも分岐できます。whileでは文字列の更新後に再判定し、真側は☕を消費します。
+- 元の入力は変更せず、長い文字列も全体を使います。toStringで省略した値を渡す場合は省略後の文字列を判定します。ファイル名に使っても、ファイルの実在や読み込みパスの安全性を検証する機能ではありません。
+- 両名は実験モードでだけ予約します。組み込みの入れ子呼び出しは値を返す組み込みの引数として比較・predicate・chirpで使えます。ユーザー定義関数呼び出しを含む式・既定値、通常モード・Rust版は未対応です。
+
+```sh
+python3 drunkspider.py run examples/text_edges.dso --experimental-functions
+python3 drunkspider.py run examples/text_edges.dso --experimental-functions --spidercam-step
+```
+
+[text_edges.dso](examples/text_edges.dso) は `coffee.dso` と `iced.txt` の文字列を判定し、
+`true`・`true`・`false`・`false` を順に出力します。
+
+### 開発用：文字列の一致位置を探す
+
+Pythonの `--experimental-functions` では `[index = findText(text, part)]` と
+`[index = findTextLast(text, part)]` を使えます。文字列2つから最初／最後の一致の
+開始位置を0始まりのコードポイント添字で返し、見つからない場合は整数の `-1` です。
+出力や改行は追加せず、結果を捨てる単独の呼び出しも使えます。
+
+```text
+[☕ = 0]
+[start]→[text = "ababa"]→[first = findText(text, "aba")]→[last = findTextLast(text, "aba")]→[chirp(first)]→[chirp(last)]→[end]
+```
+
+- 上の例は `0`・`2` を出力します。重なる一致も対象にし、大小文字を区別します。空の `part` は `findText` で0、`findTextLast` で文字列の長さを返します。空文字列同士はどちらも0です。
+- 添字はUTF-8バイト数・UTF-16コード単位数・表示セル数・書記素クラスタ数ではありません。結合文字や絵文字もコードポイント列のまま検索し、Unicode正規化・空白除去・正規表現の検索は行いません。
+- 両引数は変数・リテラル・文字列どうしの加算式に対応し、引用符内のカンマを保持します。既存の2引数検索と同じく左から評価・型検査し、整数や真偽値は位置付きエラーになります。スコープと共有代入の右辺の規則も両引数に適用します。
+- `-1` は失敗を表す正規の整数結果で、加算・数値関数の引数や戻り値・明示変換に使えます。結果を保存してから `[if(index >= 0)]` などで比較してください。`if(index)` や `if(findText(...))` のような暗黙の真偽値判定はできず、0番目の一致も「見つかった」結果です。
+- 元の入力は変更せず、長い文字列も全体を検索します。toStringで省略した値を渡した場合は省略後の文字列を検索します。
+- 両名は実験モードでだけ予約します。組み込みの入れ子呼び出しは比較やpredicateの値引数にも使えます。リスト検索・通常モード・Rust版への拡張は未対応です。値を返す組み込みを比較の左右に使う方法は上記の比較実験を参照してください。
+
+```sh
+python3 drunkspider.py run examples/input_find.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_find.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+```
+
+[input_find.dso](examples/input_find.dso) は入力中の `"fly"` の最初と最後の位置を出力します。
+既存の [input_food.txt](examples/input_food.txt) なら `6`・`6`、
+`fly and fly` なら `0`・`8`、見つからない入力や空行なら `-1`・`-1`、EOFなら `done` です。
+
+### 開発用：文字列の一部分を取り出す
+
+Pythonの `--experimental-functions` では `[part = substring(text, begin, finish)]` を使えます。
+文字列と2つの整数添字を受け取り、開始位置を含み、終了位置を含まない部分文字列を返します。
+出力や改行は追加せず、結果を捨てる単独の呼び出しも使えます。
+
+```text
+[☕ = 0]
+[start]→[text = "coffee"]→[part = substring(text, 1, 4)]→[chirp(part)]→[end]
+```
+
+- 上の例は `off` を出力します。添字は0始まりのUnicodeコードポイント数で、バイト数・UTF-16コード単位数・表示幅・書記素クラスタ数ではありません。結合文字や絵文字の並びを途中で切り出せますが、正規化は行いません。
+- 長さを超える開始・終了位置は文字列の長さに丸めます。開始位置が終了位置以上なら空文字列です。負の添字は位置付きエラーで、Pythonの負の添字のような末尾からの指定にはしません。
+- 3引数は左から評価・型検査します。第1引数は文字列、第2・第3引数は整数のみで、真偽値や数値表記の文字列を整数へ暗黙変換しません。必要なら別の箱で `toNumber` を使ってください。型や負値の失敗時は代入や次の箱へ進みません。
+- 各引数は変数・対応するリテラル・加算式に対応し、引用符内のカンマを保持します。引数・ローカル・共有変数の名前解決と共有代入の右辺の規則は、3引数すべてに適用します。
+- `findText` と `length` の結果も添字に使えます。検索結果が-1の場合は切り出す前に分岐してください。元の入力は変更せず、長い切り出し結果も省略しません。toStringへ渡したときだけ既存の表示上限を適用します。
+- 戻り値は文字列のままで、数値・真偽値には暗黙変換しません。`substring` は実験モードでだけ予約します。組み込みの入れ子呼び出しは比較・predicate・chirpの値引数で使えます。ユーザー定義関数呼び出しを含む式・既定値・`text[begin:finish]` のスライス構文・通常モード・Rust版は未対応です。
+
+```sh
+python3 drunkspider.py run examples/input_substring.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_substring.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+```
+
+[input_substring.dso](examples/input_substring.dso) は入力の0〜4番目と6〜8番目を取り出します。
+既存の [input_food.txt](examples/input_food.txt) なら `first`・`fly`、
+短い入力は末尾で丸め、空行は2つの空文字列、EOFなら `done` を出力します。
+
+### 開発用：文字列を置き換える
+
+Pythonの `--experimental-functions` では `[text = replace(food, old, replacement)]` を使えます。
+文字列3つを受け取り、一致する部分をすべて置き換えた新しい文字列を返します。
+出力や改行は追加せず、結果を捨てる単独の呼び出しも使えます。
+
+```text
+[☕ = 0]
+[start]→[food = "first fly"]→[text = replace(food, "fly", "coffee")]→[chirp(text)]→[chirp(food)]→[end]
+```
+
+- 上の例は `first coffee`・`first fly` を出力します。元の文字列は変更しません。見つからなければ同じ内容を返します。大小文字を区別したコードポイント列の一致で、正規化・正規表現の検索は行いません。
+- 一致は左から、重ならない範囲で置き換えます。`replace("aaa", "aa", "b")` は `ba`、`replace("aaaa", "aa", "b")` は `bb` です。置換した文字列を検索し直さないので、`replace("a", "a", "aa")` は `aa` で終わります。
+- 空の `old` は位置付きエラーです。空の置換文字列は削除として使え、`replace("aba", "a", "")` は `b` です。空の入力も、oldが空でなければ空文字列を返します。
+- 3引数は左から評価・型検査し、整数や真偽値は暗黙変換しません。各引数に変数・リテラル・文字列どうしの加算式を指定でき、引用符内のカンマやエスケープを保持します。失敗時は代入や次の箱へ進みません。
+- 引数・ローカル・共有変数の名前解決と共有代入の右辺の規則は、3引数すべてに適用します。文字列内の `web name` は共有参照として読み替えません。
+- 長く増えた結果も省略せず保持します。toStringへ渡した場合だけ既存の表示上限を適用します。結果は文字列なので、数値に使う場合は別の箱で `toNumber` を使ってください。
+- `replace` は実験モードでだけ予約します。組み込みの入れ子呼び出しは比較・predicate・chirpの値引数で使えます。ユーザー定義関数呼び出しを含む式・既定値、通常モード・Rust版への拡張は未対応です。
+
+```sh
+python3 drunkspider.py run examples/input_replace.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_replace.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+```
+
+[input_replace.dso](examples/input_replace.dso) は入力中の `"fly"` を `"coffee"` に置き換え、
+結果と元の入力を順に出力します。既存の [input_food.txt](examples/input_food.txt) なら
+`first coffee`・`first fly`、空行は2つの空文字列、EOFなら `done` です。
+
+### 開発用：文字列とスカラー値を比較する
+
+Pythonの `--experimental-functions` では、if/whileの条件や代入の右辺で文字列も比較できます。
+比較式には変数・`web name`・文字列/整数/真偽値リテラル、または値を返す組み込み呼び出しを二つ以上並べられます。
+比較式全体も括弧で囲めます。例えば `[if(food == "coffee")]`・`[while(text < "z")]`・
+`[if(length(text) > 0)]`・`[matched = ((length(text) > 0))]`・`[if(0 < count <= 10)]` を使えます。
+
+- `==` は同じ型・同じ値なら真、`!=` はその反転です。文字列はコードポイント列の完全一致で、大小文字・空白・結合文字・絵文字のVSを勝手に変更しません。
+- 型が違う等値比較はエラーではなく不一致です。`"42" == 42`・`true == 1` は偽、`"42" != 42` は真です。以前の実験でエラーだった文字列と整数の等値比較も、今回からこの規則になります。
+- `<` / `<=` / `>` / `>=` は、整数どうしの数値順、または文字列どうしのコードポイントの辞書順で比較します。`"10" < "2"`・`"Z" < "a"`・`"a" < "aa"` は真です。数値表記への変換・ロケールの照合・Unicode正規化は行いません。
+- `a < b <= c` は `(a < b) && (b <= c)` と同じ結果です。各値は左から一度ずつ評価し、比較が偽になったら後続の値を評価しません。構文と組み込み引数は短絡する箇所も含めてコンパイル時に検証します。
+- 真偽値の等値比較は使えますが、真偽値の順序比較や異種型の順序比較は位置付きエラーで停止し、どちらの枝へも進みません。未定義の名前も不一致として代用せずエラーにします。
+- 比較値を左から順に評価し、中間値は次の比較に再利用します。引数・明示ローカル・自動ローカル・共有変数の名前解決を維持し、文字列内の `web name` は共有参照として収集しません。
+- `length(text) > 0`・`(length(text)) > 0`・`(length(text) > 0)`・`findText(text, "fly") >= 0` のように、値を返す組み込みを比較の左右に置けます。比較値となる組み込み呼び出し全体と比較式全体の両方を括弧で囲めます。各呼び出しは左から1回ずつ評価し、引数は既存のスカラー式または入れ子の組み込み呼び出しです。ユーザー定義関数呼び出しは未対応です。
+- 元の入力や長い文字列全体を比較します。`toString` によって省略した文字列は、その別の値として比較します。whileは更新後の値を再判定し、真側だけ従来どおり☕を消費します。
+- 比較結果の保存・単一値の否定・複数条件の組み合わせは下記の実験で扱います。比較全体の否定はNOT実験の `!(food == "coffee")` のような形式で使えます。比較値には複数の加算式を使え、加算式全体も括弧で囲めます（例：`(1 + 2 + 3) == 6`）。リスト比較は未対応です。文字列や整数だけを条件に書く暗黙の真偽値判定も追加しません。通常モード・Rust版は変更しません。
+
+```sh
+python3 drunkspider.py run examples/input_compare.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_compare.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+```
+
+[input_compare.dso](examples/input_compare.dso) は入力の `"fly"` を `"coffee"` に置き換えてから、
+`"first coffee"` と一致するかを比較します。既存の [input_food.txt](examples/input_food.txt) では
+`coffee ready`、一致しない入力や空行では `not coffee`、EOFでは `done` を出力します。
+
+```sh
+python3 drunkspider.py run examples/input_compare_chirp.dso --experimental-functions
+```
+
+[input_compare_chirp.dso](examples/input_compare_chirp.dso) は、文字列の等値比較結果を
+`true` として直接chirpします。
+
+```sh
+python3 drunkspider.py run examples/input_compare_builtin.dso --experimental-functions
+```
+
+[input_compare_builtin.dso](examples/input_compare_builtin.dso) は括弧で囲んだ `length(...)` の結果を左右から比較し、
+比較式全体を囲んだケースも含めて `true` を3回直接chirpします。比較代入・if/while・論理式・比較chirpでも同じ組み込み呼び出しを使えます。
+
+```sh
+python3 drunkspider.py run examples/input_compare_not.dso --experimental-functions
+```
+
+[input_compare_not.dso](examples/input_compare_not.dso) は比較全体をNOTで反転して直接chirpします。
+
+```sh
+python3 drunkspider.py run examples/input_compare_chain.dso --experimental-functions
+```
+
+[input_compare_chain.dso](examples/input_compare_chain.dso) は連鎖比較の短絡と後続値を評価しない動作を確認します。
+
+```sh
+python3 drunkspider.py run examples/input_compare_nested_builtin.dso --experimental-functions
+```
+
+[input_compare_nested_builtin.dso](examples/input_compare_nested_builtin.dso) は比較値を組み込み関数で入れ子にします。
+
+```sh
+python3 drunkspider.py run examples/input_compare_addition.dso --experimental-functions
+```
+
+[input_compare_addition.dso](examples/input_compare_addition.dso) は括弧付きの文字列連結・数値加算を比較値に使い、`true` を3回出力します。
+
+```sh
+python3 drunkspider.py run examples/input_compare_logic.dso --experimental-functions
+```
+
+[input_compare_logic.dso](examples/input_compare_logic.dso) はAND論理式の結果を比較値に使います。
+
+### 開発用：組み込みの戻り値を直接表示する
+
+Pythonの `--experimental-functions` では、値を返す組み込み呼び出しを `chirp(...)` に直接渡せます。
+例えば `chirp(length(text))`・`chirp(trim(text))`・`chirp(containsText(text, "fly"))` です。
+整数・文字列・真偽値を、それぞれ既存の表示形式で出力します。
+
+- 組み込み名と引数の数・構文はコンパイル時に検査し、実行時は各組み込みと同じ型検査を行います。型違いは位置付きエラーとなり、次の箱へ進みません。
+- `chirp(length(trim(text)))` のように値を返す組み込み呼び出しを入れ子にできます。比較オペランドやpredicateの引数でも使えます。また、`toString(1 == 1)` のように比較式を組み込みの引数に渡せます。連鎖比較の短絡も維持し、引数の構文は実行前に、型は実行時に検査します。ユーザー定義関数呼び出しの入れ子は未対応です。戻り値を保存してから `chirp` する既存の書き方も引き続き使えます。
+- 通常モード・Rust版は変更しません。
+
+```sh
+python3 drunkspider.py run examples/input_builtin_chirp.dso --experimental-functions
+python3 drunkspider.py run examples/input_builtin_nested_chirp.dso --experimental-functions
+python3 drunkspider.py run examples/input_builtin_comparison.dso --experimental-functions
+```
+
+[input_builtin_chirp.dso](examples/input_builtin_chirp.dso) は整数・文字列・真偽値の組み込み結果を出力します。
+[input_builtin_nested_chirp.dso](examples/input_builtin_nested_chirp.dso) は入れ子の呼び出し結果を出力します。
+[input_builtin_comparison.dso](examples/input_builtin_comparison.dso) は比較結果を変換・別の組み込みの引数に渡します。
+
+### 開発用：比較結果を保存する
+
+Pythonの `--experimental-functions` では、比較結果を真偽値として保存できます。
+
+```text
+[☕ = 0]
+[start]→[food = "coffee"]→[matched = food == "coffee"]→[chirp(matched)]→[end]
+```
+
+上の例は `true` を出力します。`[local matched = food == "coffee"]`、
+`[web matched = matched == true]`、`[🕸 matched = matched == true]` も使えます。
+
+- `==` / `!=` / `<` / `<=` / `>` / `>=` は直接のif/whileと同じ規則で比較します。値を返す組み込み呼び出しも使え、二つ以上の値をつなげられます。比較値には複数の `+` による数値加算・文字列連結や、括弧で囲んだAND/OR論理式（例：`((true) && (false)) == false`）を使えます。ユーザー定義関数呼び出しは未対応です。
+- 結果は文字列や整数ではなく真偽値です。コピー・chirp・SpiderCam・toString・`if(matched)` / `while(matched)` に使えます。数値加算・toNumberには使えません。比較をユーザー定義関数の引数・returnに直接書く構文は未対応ですが、保存した結果は引数や戻り値に渡せます。
+- 保存した値はその箱を実行した時点の結果です。元の文字列が変わっても自動更新しません。whileの中で `[matched = text < "b"]` を再実行すれば更新され、真側の本体へ入るときだけ☕を消費します。
+- 左からの名前解決・型検査と位置付きエラーを維持し、比較が成功するまで代入しません。失敗時は以前の値を保持し、次の箱へ進みません。
+- 引数・明示ローカル・自動ローカル・共有変数の代入先規則を維持します。明示共有代入の右辺の同名裸識別子は共有値を読み、明示ローカルの初期値の同名参照は既存の規則で評価します。比較の文字列内の `web name` は共有参照とせず、両辺の実際の共有参照は未使用関数でも収集します。
+- 通常モード・Rust版は変更しません。比較をユーザー定義関数引数・returnへ直接書く形式は未対応です。値を返す組み込みの引数には比較式を渡せます。ユーザー定義関数は整数・文字列・真偽値の引数・戻り値・既定値に対応します。
+
+```sh
+python3 drunkspider.py run examples/input_compare_value.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_compare_value.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+```
+
+[input_compare_value.dso](examples/input_compare_value.dso) は入力が `"first fly"` と一致するかを保存し、
+真偽値を表示してから分岐します。既存の [input_food.txt](examples/input_food.txt) では
+`true`・`match found`、一致しない入力や空行では `false`・`no match`、EOFでは `done` を出力します。
+
+### 開発用：真偽値を反転する
+
+Pythonの `--experimental-functions` では、単一の真偽値またはpredicate組み込みの結果に
+`!`（NOT）を使えます。
+
+```text
+[☕ = 0]
+[start]→[found = false]→[missing = !found]→[chirp(missing)]→[end]
+```
+
+上の例は `true` を出力します。`[if(!found)]` / `[while(!found)]` で直接分岐でき、
+`[local missing = !found]`・`[web flag = !flag]`・`[🕸 flag = !flag]` でも保存できます。
+
+- `!true` は偽、`!false` は真です。対象は値1つで、真偽値リテラル・変数・`web name` を使えます。`! flag` / `! web flag` のような空白も許可します。
+- `!containsText(text, "fly")`・`!startsWith(text, "iced ")`・`!endsWith(text, "fly")`・`!canConvertToNumber(text)` も使えます。これらのpredicate呼び出しは代入・直接のif/while・下記のAND/OR条件で利用できます。組み込みの引数は既存のスカラー式に限ります。
+- 整数・文字列は暗黙変換しません。`!0`・`!""`・`!"true"` は位置付き実行時エラーです。未定義の名前もエラーで、代入や次の箱・枝へ進みません。
+- 対象を1回読み取り、元の値は変更しません。保存した結果は真偽値としてコピー・chirp・SpiderCam・toString・条件へ渡せます。数値として加算・変換したり数値関数へ渡したりはできません。
+- `chirp(!found)` と `chirp(!containsText(text, "fly"))` のように、否定結果を直接表示できます。さらに `toString(!found)`・`toString(!(text == "coffee"))`・`toString(!containsText(text, "fly"))` のように、真偽値を返す否定式を値返し組み込みの引数に渡せます。比較連鎖の短絡と組み込みの通常の型検査を維持します。
+- 引数・明示/自動ローカル・共有変数の名前解決、共有代入右辺と明示ローカル初期値の自己参照を維持します。文字列内の `web name` は共有参照とせず、実際の参照は未使用関数でも収集します。
+- `while(!flag)` は更新したflagを毎回読み直し、真側だけ☕を消費します。保存した否定結果は自動更新せず、その代入箱を再実行した場合だけ更新されます。
+- `!!flag`・`!(flag)`・`!toString(text)`、否定を含む加算、ユーザー定義関数引数・returnへ直接書く形式は未対応です。比較全体は `!(text == "coffee")`、AND/OR論理式全体は `!((found) && (ready))` のように否定し、代入・if/while・AND/OR条件・chirp・値返し組み込みの引数で使えます。predicate以外の組み込み結果は別の箱へ保存してから否定してください。`(!found) && (ready)` や `(!containsText(text, "fly")) && (ready)` のような組み合わせは下記のAND/OR実験で扱います。
+- 通常モード・Rust版は変更しません。`not` という名前は新しく予約せず、従来どおり識別子として使えます。
+
+```sh
+python3 drunkspider.py run examples/input_not.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_not.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+python3 drunkspider.py run examples/input_builtin_not.dso --experimental-functions
+```
+
+[input_not.dso](examples/input_not.dso) は `"fly"` を含むかを判定してから、
+否定した値の保存・表示と直接の否定条件を試します。
+既存の [input_food.txt](examples/input_food.txt) では `false`・`fly found`、
+`"fly"` を含まない入力や空行では `true`・`no fly`、EOFでは `done` を出力します。
+
+[input_builtin_not.dso](examples/input_builtin_not.dso) はNOT結果を値返し組み込みの引数に渡します。
+
+```sh
+python3 drunkspider.py run examples/input_not_chirp.dso --experimental-functions
+python3 drunkspider.py run examples/input_logic_not.dso --experimental-functions
+```
+
+[input_not_chirp.dso](examples/input_not_chirp.dso) は真偽値とpredicateの否定結果を直接chirpし、
+`true` を2行出力します。
+
+[input_logic_not.dso](examples/input_logic_not.dso) はAND/OR論理式全体の否定を代入・組み込み引数で試し、
+`true`・`false` を出力します。
+
+### 開発用：条件をAND/ORで組み合わせる
+
+Pythonの `--experimental-functions` では、括弧で囲んだ二つ以上の条件を
+`&&`（AND）または `||`（OR）で組み合わせ、保存や直接のif/whileに使えます。
+
+```text
+[☕ = 0]
+[start]→[found = true]→[ready = false]→[accepted = (found) || (ready)]→[chirp(accepted)]→[end]
+```
+
+- ANDは両方が真なら真、ORはどちらかが真なら真です。上の例は `true` を出力します。`[if((found) && (ready))]` や `[while((ready) && (count < 3))]` も使えます。
+- 各条件は値1つ・単一値への `!`・predicate呼び出しまたはその否定・単一の比較に対応します。真偽値を返す `canConvertToNumber`・`containsText`・`startsWith`・`endsWith` を直接呼び出せます。例えば `(containsText(food, "fly")) && (!startsWith(food, "iced "))` と書けます。関数の引数は既存のスカラー式に限り、左右の括弧は必須です。引用符内の `&&`・`||`・括弧は文字のままです。
+- 左側を先に評価・真偽値検査します。ANDで左が偽、ORで左が真なら右側を読みません。`(false) && (missing)` は偽、`(true) || (missing)` は真で、右側の未初期化確認や型検査も行いません。
+- 実際に評価した条件は真偽値だけを許可します。`(0) && (false)`・`(true) && (42)` は位置付きエラーです。必要な右側が未定義ならエラーで、代入や枝へ進みません。短絡で読まない右側も構文・エスケープ・共有名の収集は実行前に検査します。
+- 結果は真偽値として保存・コピー・chirp・toString・条件へ渡せます。各スコープ・共有代入右辺・明示ローカル初期値の自己参照を維持し、失敗時は以前の代入値を保持します。保存値は自動更新せず、その箱を再実行すると更新します。
+- whileは毎回左から再評価し、右側が必要かも毎回判定します。条件が真で本体へ入るときだけ☕を1杯消費し、論理演算自体は消費しません。
+- 三つ以上も平らにつなげられ、ANDはORより優先します。`(true) || (true) && (false)` は真です。まずANDで結ばれた条件群を一つのOR候補として扱い、各群を左から評価します。群が真なら残りのOR候補を読みません。
+- `(false) && (missing) || (true)` はmissingを読まず真になります。一方、`(false) && (missing) || (needed)` はneededを評価するので、未初期化ならエラーです。短絡でAND群の途中を飛ばしても、必要な次のOR候補は評価します。
+- predicate組み込みも短絡された箇所では実行せず、必要になった場合だけ引数を左から評価・型検査します。短絡する箇所の構文や引数個数は実行前に検査します。
+- 連鎖は再帰で深くたどらず反復で評価します。1,001条件のAND・ORを実行テストで確認していますが、これは実行時間やメモリの安全上限を保証するものではありません。
+- `((a) || (b)) && (c)` のように、複数の条件をさらに括弧で囲むと優先順を変えられます。内側のORが真でも外側の `c` は必要です。各条件の括弧は省略できません。
+- 比較値には複数の加算式を使えますが、加算式だけを真偽値条件として扱うことはできません。条件のpredicate以外の組み込み呼び出しやユーザー定義関数呼び出しを直接使う形式は未対応です。AND/OR論理式は `chirp(...)` から直接表示でき、`toString((true) && (false))` のように値返し組み込みの引数にも渡せます。論理式全体の否定はNOT実験の `!((true) && (false))` のように扱います。ユーザー定義関数の引数・returnへ論理式を直接書く形式と通常モード・Rust版への拡張は未対応です。
+
+```sh
+python3 drunkspider.py run examples/input_logic.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_logic.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+```
+
+[input_logic.dso](examples/input_logic.dso) は `"fly"` を含むか、`"coffee"` と一致する入力を受け付け、
+保存したOR結果と「空でない」の比較をANDで組み合わせます。
+既存の [input_food.txt](examples/input_food.txt) や `"coffee"` では `true`・`meal ready`、
+それ以外や空行では `false`・`no meal`、EOFでは `done` を出力します。
+
+```sh
+python3 drunkspider.py run examples/input_builtin_logic.dso --experimental-functions
+```
+
+[input_builtin_logic.dso](examples/input_builtin_logic.dso) はAND/ORの結果を組み込み引数に渡します。
+
+```sh
+python3 drunkspider.py run examples/input_logic_chain.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_logic_chain.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+```
+
+[input_logic_chain.dso](examples/input_logic_chain.dso) は
+`(found) || (food == "coffee") && (!blocked)` を試します。
+`"fly"` を含む入力は左のOR候補だけで受け付け、そうでなければcoffeeとの一致とblockedの否定をANDで判定します。
+blockedは入力が `"iced "` で始まるかです。blocked・accepted・分岐結果を順に表示し、
+既存の [input_food.txt](examples/input_food.txt) では `false`・`true`・`meal ready`、
+`"iced fly"` では `true`・`true`・`meal ready` です。
+これは全体をblockedで拒否する条件ではありません。空行は `false`・`false`・`no meal`、EOFは `done` です。
+
+[input_logic_nested.dso](examples/input_logic_nested.dso) は、このORを括弧で囲んだ例です。
+`((found) || (food == "coffee")) && (!blocked)` なので、どちらの候補も `"iced "` で始まれば断ります。
+次の2本を比べると、同じ `iced fly` でも `meal ready` から `no meal` に変わります。
+
+```sh
+printf 'iced fly\n' | python3 drunkspider.py run examples/input_logic_chain.dso --experimental-functions
+printf 'iced fly\n' | python3 drunkspider.py run examples/input_logic_nested.dso --experimental-functions
+```
+
+```sh
+python3 drunkspider.py run examples/input_logic_predicate.dso --experimental-functions \
+  --input-file examples/input_food.txt
+python3 drunkspider.py run examples/input_logic_predicate.dso --experimental-functions \
+  --input-file examples/input_food.txt --spidercam-step
+```
+
+[input_logic_predicate.dso](examples/input_logic_predicate.dso) は、`containsText` の呼び出しを
+論理条件の中で直接使う例です。`iced fly` では、foundの `true`、acceptedの `false`、
+`no meal` の順に出力します。
+
+```sh
+python3 drunkspider.py run examples/input_logic_chirp.dso --experimental-functions
+```
+
+[input_logic_chirp.dso](examples/input_logic_chirp.dso) は、
+二つのpredicate呼び出しを組み合わせた結果 `true` を直接chirpします。
 
 ### リリース説明のたたき台
 
@@ -682,6 +1420,10 @@ python3 -m unittest -v test_drunkspider
 回帰テストは `examples/` ではなく、共通固定データ `../compat-tests/materials/` を読みます。
 練習用サンプルは自由に書き換えてかまいません。テストがサンプルを元に戻したり、
 テスト開始時にその内容をコピーしたりすることはありません。
+Python/Rust共通互換ランナーにはv0.2固定の47ケースに加えて、実験的な `display` 用の任意155ケースがあります。
+リポジトリ同梱のUnicodeデータがある場合は任意ケースも実行し、`DRUNKSPIDER_UNICODE_DATA` があれば指定先を使います。
+データが見つからない場合だけ任意ケースをスキップします。これらのケースでは、全角箱の横・縦接続、クモ絵文字の表示指定による幅の違い、
+結合文字を含むクラスタ（タグ旗と通常旗にはMn・Mc・Meをそれぞれ追加し、旗の前・両方の旗順で間に置いたMn・Mc・Me、同一Mnの反復、さらにMn・Mc・Meをそれぞれ2回連続で置いたケースと3種すべてを順方向・逆方向で連続して置いたケースも検証）、地域指標記号2個ずつの旗とVS15/VS16を追加した場合の幅、および3個目が単独で残る場合の幅（幅不明として停止）、非RGIのクモZWJ列と非修飾対象への肌色修飾子の拒否、RGI通常旗・タグ旗（イングランド、スコットランド、ウェールズ）・キーキャップ・ZWJ絵文字の幅（キーキャップはVSなし・VS15で1マス、VS16で2マス）、不完全なタグ旗の拒否、肌色修飾子・ZWJの組み合わせ、©のVS15/VS16による幅の違い、幅不明・不正な表示指定の診断、および全角文字の後の診断列がコードポイント基準であることを両CLIで照合します。
 飼育入門のテスト用データは初期☕3杯で固定し、2杯・0杯などの実験は
 テスト内の文字列や一時ファイルで行います。
 
@@ -1009,3 +1751,7 @@ restricted first slice does not establish full specification compliance.
 Implicit-variable warnings and their strict settings are not implemented.
 The full decimal arithmetic, remaining Unicode rules, general graph validation, and
 diagnostic details need implementation and tests in later stages.
+
+## 無効なUTF-8入力
+
+ソースファイルに無効なUTF-8が含まれる場合は、ファイル全体のバイト位置に加えて行、行内のバイト列、不正バイトを診断します。プログラムは実行せず、終了コードは2です。

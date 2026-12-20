@@ -2,8 +2,9 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    Condition, ConditionError, Instruction, assignment_parts, is_identifier, parse_condition,
-    parse_instruction,
+    Condition, ConditionError, Expression, Instruction, assignment_parts, is_identifier,
+    parse_condition, parse_expression, parse_function_call, parse_instruction,
+    parse_instruction_with_functions,
 };
 
 type Position = (isize, isize);
@@ -12,13 +13,23 @@ pub(super) struct BoxNode {
     pub(super) row: isize,
     pub(super) left: isize,
     pub(super) right: isize,
+    pub(super) grid_left: isize,
+    pub(super) grid_right: isize,
     pub(super) kind: BoxKind,
     pub(super) exits: [Option<usize>; 2],
+}
+
+fn has_explicit_shared_target(body: &str) -> bool {
+    body.split_once('=').is_some_and(|(target, _)| {
+        let target = target.trim_matches(' ');
+        target.starts_with("web ") || target.starts_with("🕸 ")
+    })
 }
 
 pub(super) enum BoxKind {
     Start,
     End,
+    Return(Expression),
     Instruction(Instruction),
     If(Condition),
     While(Condition),
@@ -30,6 +41,13 @@ pub(super) struct Program {
     pub(super) start: usize,
     pub(super) caffeine: u32,
     pub(super) source_lines: Vec<String>,
+    pub(super) functions: HashMap<String, Function>,
+    pub(super) function_order: Vec<String>,
+}
+
+pub(super) struct Function {
+    pub(super) parameters: Vec<String>,
+    pub(super) program: Box<Program>,
 }
 
 pub(super) struct Warning {
@@ -59,6 +77,24 @@ pub(super) const CYCLE_MESSAGE: &str =
     "non-caffeine-consuming cycle; graph must be acyclic after removing while true exits";
 pub(super) const START_END_MESSAGE: &str =
     "map requires exactly one [start] and at least one [end]";
+const DIAGNOSTIC_CODEPOINT_MAX_COUNT: usize = 16;
+
+pub(super) fn format_codepoints(text: &str) -> String {
+    let mut visible = text
+        .chars()
+        .take(DIAGNOSTIC_CODEPOINT_MAX_COUNT)
+        .map(|ch| format!("U+{:04X}", ch as u32))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let remaining = text
+        .chars()
+        .count()
+        .saturating_sub(DIAGNOSTIC_CODEPOINT_MAX_COUNT);
+    if remaining > 0 {
+        visible.push_str(&format!(" ... (+{remaining} more)"));
+    }
+    visible
+}
 
 impl From<&str> for MapError {
     fn from(message: &str) -> Self {
@@ -76,6 +112,91 @@ fn step((row, column): Position, (dy, dx): Position) -> Position {
     (row + dy, column + dx)
 }
 
+fn label_typo_candidate(content: &str) -> Option<&'static str> {
+    let mut candidates = ["true", "false"].into_iter().filter(|label| {
+        let bytes = label.as_bytes();
+        (0..bytes.len() - 1).any(|i| {
+            if bytes[i] == bytes[i + 1] {
+                return false;
+            }
+            let mut swapped = bytes.to_vec();
+            swapped.swap(i, i + 1);
+            swapped == content.as_bytes()
+        })
+    });
+    let first = candidates.next()?;
+    if candidates.next().is_none() {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+fn command_typo_candidate(content: &str) -> Option<(&'static str, usize)> {
+    let leading = content.len() - content.trim_start_matches(' ').len();
+    let rest = &content[leading..];
+    let bytes = rest.as_bytes();
+    if !matches!(bytes.first(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_')) {
+        return None;
+    }
+    let length = bytes
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
+        .count();
+    if length > 6 {
+        return None;
+    }
+    let name = &bytes[..length];
+    let mut found = None;
+    for candidate in ["chirp", "while", "start", "if", "end", "web"] {
+        let target = candidate.as_bytes();
+        let transposed = (0..target.len() - 1).any(|i| {
+            if target[i] == target[i + 1] {
+                return false;
+            }
+            let mut swapped = target.to_vec();
+            swapped.swap(i, i + 1);
+            name == swapped
+        });
+        let edited = (name.len() == target.len()
+            && name.iter().zip(target).filter(|(a, b)| a != b).count() == 1)
+            || (name.len() + 1 == target.len()
+                && (0..target.len())
+                    .any(|i| name == [target[..i].as_ref(), &target[i + 1..]].concat()))
+            || (name.len() == target.len() + 1
+                && (0..name.len())
+                    .any(|i| target == [name[..i].as_ref(), &name[i + 1..]].concat()));
+        if !transposed && !(matches!(candidate, "chirp" | "while" | "start") && edited) {
+            continue;
+        }
+        let replaced = format!("{candidate}{}", &rest[length..]);
+        let body = replaced.trim_matches(' ');
+        let valid = match candidate {
+            "start" | "end" => body == candidate,
+            "if" | "while" => body
+                .strip_prefix(candidate)
+                .and_then(|tail| tail.trim_start_matches(' ').strip_prefix('('))
+                .and_then(|tail| tail.strip_suffix(')'))
+                .is_some_and(|condition| parse_condition(condition).is_ok()),
+            "chirp" | "web" => {
+                (candidate != "web" || replaced.starts_with("web "))
+                    && (is_numeric_instruction_box(body, false) || is_chirp_string_box(body))
+                    && parse_instruction(&format!("[{body}]"))
+                        .is_ok_and(|(_, remaining)| remaining.is_empty())
+            }
+            _ => false,
+        };
+        if valid {
+            if found.is_some() {
+                return None;
+            }
+            found = Some((candidate, leading));
+        }
+    }
+    found
+}
+
+#[cfg(test)]
 fn horizontal_adjacent(line: &str, arrow: Position, byte: usize, direction: isize) -> Position {
     let bytes = line.as_bytes();
     let spaces = if direction > 0 {
@@ -101,10 +222,10 @@ fn horizontal_adjacent(line: &str, arrow: Position, byte: usize, direction: isiz
 fn box_at(boxes: &[BoxNode], (row, column): Position) -> Option<usize> {
     // The scanner appends non-overlapping boxes in row and column order.
     let index = boxes
-        .partition_point(|node| (node.row, node.left) <= (row, column))
+        .partition_point(|node| (node.row, node.grid_left) <= (row, column))
         .checked_sub(1)?;
     let node = &boxes[index];
-    (node.row == row && column < node.right).then_some(index)
+    (node.row == row && column < node.grid_right).then_some(index)
 }
 
 fn reachable_boxes(ordered_exits: &[Vec<(usize, usize)>], start: usize) -> Vec<bool> {
@@ -177,6 +298,33 @@ fn box_end(input: &str) -> Option<usize> {
     None
 }
 
+fn box_is_incomplete_at_line_end(input: &str) -> bool {
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    for ch in input.chars() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                quoted = false;
+            }
+        } else if ch == '"' {
+            quoted = true;
+        } else if ch == '[' {
+            depth += 1;
+        } else if ch == ']' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return false;
+            }
+        }
+    }
+    depth > 0
+}
+
 fn is_chirp_string_box(body: &str) -> bool {
     let Some(rest) = body
         .trim_matches(' ')
@@ -202,7 +350,7 @@ fn is_chirp_string_box(body: &str) -> bool {
     false
 }
 
-fn is_numeric_instruction_box(body: &str) -> bool {
+fn is_numeric_instruction_box(body: &str, experimental_functions: bool) -> bool {
     let body = body.trim_matches(' ');
     let is_value = |value: &str| {
         let value = value.trim_matches(' ');
@@ -218,6 +366,9 @@ fn is_numeric_instruction_box(body: &str) -> bool {
     let Some((_, expression)) = assignment_parts(body) else {
         return false;
     };
+    if experimental_functions && parse_function_call(expression).is_ok_and(|call| call.is_some()) {
+        return true;
+    }
     match expression.split_once('+') {
         Some((left, right)) => is_value(left) && is_value(right),
         None => is_value(expression),
@@ -330,6 +481,8 @@ mod tests {
                 row,
                 left,
                 right,
+                grid_left: left,
+                grid_right: right,
                 kind: BoxKind::Start,
                 exits: [None, None],
             })
@@ -386,9 +539,58 @@ mod tests {
             assert_eq!(map_character_repr(ch), expected);
         }
     }
+
+    #[test]
+    fn formats_bounded_codepoint_lists_without_reordering_or_deduplicating() {
+        for count in [15, 16, 17] {
+            let points = "\u{301}".repeat(count);
+            let expected = ["U+0301"; 16][..count.min(16)].join(" ")
+                + if count > 16 { " ... (+1 more)" } else { "" };
+            assert_eq!(super::format_codepoints(&points), expected);
+        }
+        assert_eq!(
+            super::format_codepoints("\u{301}\u{1f600}\u{301}"),
+            "U+0301 U+1F600 U+0301"
+        );
+    }
 }
 
+#[cfg(test)]
 pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<Program, MapError> {
+    compile_map_with_display_width(rows, warnings, None)
+}
+
+pub(super) fn compile_map_with_display_width(
+    rows: &[&str],
+    warnings: &mut Vec<Warning>,
+    display_segments: Option<&super::DisplaySegments<'_>>,
+) -> Result<Program, MapError> {
+    compile_map_with_mode(rows, warnings, display_segments, false, false)
+}
+
+pub(super) fn compile_map_with_experimental_functions(
+    rows: &[&str],
+    warnings: &mut Vec<Warning>,
+    display_segments: Option<&super::DisplaySegments<'_>>,
+) -> Result<Program, MapError> {
+    compile_map_with_mode(rows, warnings, display_segments, false, true)
+}
+
+pub(super) fn compile_function_map(
+    rows: &[&str],
+    warnings: &mut Vec<Warning>,
+    display_segments: Option<&super::DisplaySegments<'_>>,
+) -> Result<Program, MapError> {
+    compile_map_with_mode(rows, warnings, display_segments, true, true)
+}
+
+fn compile_map_with_mode(
+    rows: &[&str],
+    warnings: &mut Vec<Warning>,
+    display_segments: Option<&super::DisplaySegments<'_>>,
+    function_map: bool,
+    experimental_functions: bool,
+) -> Result<Program, MapError> {
     let is_map_line = |line: &&str| {
         !line.trim_matches(' ').is_empty() && !line.trim_start_matches(' ').starts_with("//")
     };
@@ -401,19 +603,36 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
     let mut arrows = Vec::new();
     let mut wires = HashMap::new();
     let mut uncertain = HashMap::new();
+    let mut source_columns = HashMap::new();
+    let mut grid_chars = HashMap::new();
+    let mut continuation_cells = HashMap::new();
+    let mut width_errors = Vec::new();
+    let mut unknown_width_rows = Vec::new();
+    let mut unknown_width_rows_isolated = true;
+    let mut grid_widths = HashMap::new();
 
     for (row, line) in rows.iter().enumerate() {
         if line.trim_start_matches(' ').starts_with("//") {
+            grid_widths.insert(row as isize, line.chars().count() as isize);
             continue;
         }
         let mut byte = 0;
         let mut column = 0;
+        let mut grid_column = 0;
         while byte < line.len() {
             let rest = &line[byte..];
             if rest.starts_with(' ') {
                 let spaces = rest.len() - rest.trim_start_matches(' ').len();
+                for offset in 0..spaces {
+                    source_columns.insert(
+                        (row as isize, (grid_column + offset) as isize),
+                        (column + offset) as isize,
+                    );
+                    grid_chars.insert((row as isize, (grid_column + offset) as isize), ' ');
+                }
                 byte += spaces;
                 column += spaces;
+                grid_column += spaces;
                 continue;
             }
             let ch = rest.chars().next().ok_or("invalid map position")?;
@@ -421,7 +640,11 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
                 let end = box_end(rest).ok_or_else(|| {
                     MapError::Connections(vec![Diagnostic {
                         row: row + 2,
-                        column: column + 1,
+                        column: if box_is_incomplete_at_line_end(rest) {
+                            line.chars().count() + 1
+                        } else {
+                            column + 1
+                        },
                         message: "expected an instruction box".into(),
                         hint: "Check matching brackets and string quotes.".into(),
                     }])
@@ -437,7 +660,10 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
                     }])
                 };
                 let (kind, after) = match simple {
-                    Some(("start", end)) => (BoxKind::Start, &rest[end + 1..]),
+                    Some(("start", end)) if !function_map => (BoxKind::Start, &rest[end + 1..]),
+                    Some(("function start", end)) if function_map => {
+                        (BoxKind::Start, &rest[end + 1..])
+                    }
                     Some(("end", end)) => (BoxKind::End, &rest[end + 1..]),
                     Some(("true", end)) if &rest[1..end] == "true" => {
                         (BoxKind::Label(true), &rest[end + 1..])
@@ -446,9 +672,18 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
                         (BoxKind::Label(false), &rest[end + 1..])
                     }
                     Some(("true" | "false", _)) => {
-                        return Err(box_error(
-                            "exit labels cannot contain padding spaces".into(),
-                        ));
+                        let body = &rest[1..end];
+                        let offset = if body.starts_with(' ') {
+                            1
+                        } else {
+                            1 + body.trim_end_matches(' ').len()
+                        };
+                        return Err(MapError::Connections(vec![Diagnostic {
+                            row: row + 2,
+                            column: column + offset + 1,
+                            message: "exit labels cannot contain padding spaces".into(),
+                            hint: "Remove the spaces around the exit label.".into(),
+                        }]));
                     }
                     Some((body, end))
                         if body
@@ -487,48 +722,187 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
                         };
                         (kind, &rest[end + 1..])
                     }
+                    Some((body, end))
+                        if function_map
+                            && body
+                                .strip_prefix("return")
+                                .is_some_and(|tail| tail.is_empty() || tail.starts_with(' ')) =>
+                    {
+                        let expression = body
+                            .strip_prefix("return")
+                            .expect("return prefix was checked")
+                            .trim_matches(' ');
+                        if expression.is_empty() {
+                            return Err(box_error(
+                                "numeric functions require a return value".into(),
+                            ));
+                        }
+                        let expression = parse_expression(expression).map_err(box_error)?;
+                        (BoxKind::Return(expression), &rest[end + 1..])
+                    }
                     _ => {
                         let body = &rest[1..end];
-                        if !is_numeric_instruction_box(body) && !is_chirp_string_box(body) {
+                        if function_map && has_explicit_shared_target(body) {
+                            return Err(box_error(
+                                "explicit shared-variable assignments are not supported by this function subset"
+                                    .into(),
+                            ));
+                        }
+                        if !is_numeric_instruction_box(body, experimental_functions)
+                            && !is_chirp_string_box(body)
+                        {
+                            if let Some(candidate) = label_typo_candidate(body) {
+                                return Err(MapError::Connections(vec![Diagnostic {
+                                    row: row + 2,
+                                    column: column + 2,
+                                    message: format!("unsupported or invalid box [{body}]"),
+                                    hint: format!(
+                                        "Guess: this exit label may be a typo for {candidate}."
+                                    )
+                                    .into(),
+                                }]));
+                            }
+                            if let Some((candidate, offset)) = command_typo_candidate(body) {
+                                return Err(MapError::Connections(vec![Diagnostic {
+                                    row: row + 2,
+                                    column: column + offset + 2,
+                                    message: format!(
+                                        "unsupported or invalid box [{}]",
+                                        body.trim_matches(' ')
+                                    ),
+                                    hint: format!(
+                                        "Guess: this command may be a typo for {candidate}."
+                                    )
+                                    .into(),
+                                }]));
+                            }
                             return Err(box_error(format!(
                                 "unsupported or invalid box [{}]",
                                 body.trim_matches(' ')
                             )));
                         }
-                        let (instruction, after) = parse_instruction(rest).map_err(|error| {
-                            box_error(error.replacen(
-                                "unsupported string escape: ",
-                                "unsupported escape: ",
-                                1,
-                            ))
-                        })?;
+                        let (instruction, after) =
+                            parse_instruction_with_functions(rest, experimental_functions)
+                                .map_err(|error| {
+                                    box_error(error.replacen(
+                                        "unsupported string escape: ",
+                                        "unsupported escape: ",
+                                        1,
+                                    ))
+                                })?;
                         (BoxKind::Instruction(instruction), after)
                     }
                 };
                 let content = &rest[..rest.len() - after.len()];
-                let width = content.chars().count();
-                if let Some(offset) = content.chars().position(|c| !c.is_ascii()) {
+                let source_width = content.chars().count();
+                let segments = match display_segments {
+                    Some(measure) => match measure(content) {
+                        Ok(segments) => Some(segments),
+                        Err(error) => {
+                            let points = format_codepoints(content);
+                            width_errors.push(Diagnostic {
+                                row: row + 2,
+                                column: column + 1,
+                                message: format!(
+                                    "cannot determine display width for instruction box ({points}): {error}"
+                                ),
+                                hint: "Use only clusters supported by the experimental Unicode 18.0 width rules.".into(),
+                            });
+                            unknown_width_rows.push(row as isize);
+                            unknown_width_rows_isolated &=
+                                line[..byte].trim_matches(' ').is_empty()
+                                    && line[byte + content.len()..].trim_matches(' ').is_empty();
+                            break;
+                        }
+                    },
+                    None => None,
+                };
+                let width = segments.as_ref().map_or(source_width, |segments| {
+                    segments
+                        .iter()
+                        .map(|(_, _, width)| usize::from(*width))
+                        .sum()
+                });
+                if width == 0 {
+                    return Err(MapError::Connections(vec![Diagnostic {
+                        row: row + 2,
+                        column: column + 1,
+                        message: "instruction box has no display cells".into(),
+                        hint: "".into(),
+                    }]));
+                }
+                for offset in 0..width {
+                    source_columns.insert(
+                        (row as isize, (grid_column + offset) as isize),
+                        column as isize,
+                    );
+                    grid_chars.insert((row as isize, (grid_column + offset) as isize), '[');
+                }
+                if let Some(segments) = segments {
+                    let mut cell_offset = 0;
+                    for (_, _, segment_width) in segments {
+                        let segment_width = usize::from(segment_width);
+                        if segment_width > 1 {
+                            let first = grid_column as isize + cell_offset as isize;
+                            let last = first + segment_width as isize - 1;
+                            for offset in 1..segment_width {
+                                continuation_cells
+                                    .insert((row as isize, first + offset as isize), (first, last));
+                            }
+                        }
+                        cell_offset += segment_width;
+                    }
+                }
+                if display_segments.is_none()
+                    && let Some(offset) = content.chars().position(|ch| !ch.is_ascii())
+                {
                     uncertain
                         .entry(row as isize)
-                        .or_insert((column + offset) as isize);
+                        .or_insert((grid_column + offset) as isize);
                 }
                 boxes.push(BoxNode {
                     row: row as isize,
                     left: column as isize,
-                    right: (column + width) as isize,
+                    right: (column + source_width) as isize,
+                    grid_left: grid_column as isize,
+                    grid_right: (grid_column + width) as isize,
                     kind,
                     exits: [None, None],
                 });
                 byte += content.len();
-                column += width;
+                column += source_width;
+                grid_column += width;
                 continue;
             }
-            let position = (row as isize, column as isize);
+            if matches!(ch, '→' | '←' | '↓' | '↑')
+                && let Some(measure) = display_segments
+                && let Some(selector) = rest[ch.len_utf8()..]
+                    .chars()
+                    .next()
+                    .filter(|selector| matches!(selector, '\u{fe0e}' | '\u{fe0f}'))
+            {
+                let cluster = format!("{ch}{selector}");
+                if let Err(reason) = measure(&cluster)
+                    && reason.starts_with("undefined variation ")
+                {
+                    let points = format_codepoints(&cluster);
+                    return Err(MapError::Connections(vec![Diagnostic {
+                        row: row + 2,
+                        column: column + 1,
+                        message: format!(
+                            "road symbols must be standalone grapheme clusters; display column {}; sequence {points}; {reason}",
+                            grid_column + 1
+                        ),
+                        hint: "Use a standalone road symbol without a variation selector.".into(),
+                    }]));
+                }
+            }
+            let position = (row as isize, grid_column as isize);
             match ch {
-                '→' => arrows.push((position, (0, 1), byte)),
-                '←' => arrows.push((position, (0, -1), byte)),
-                '↓' => arrows.push((position, (1, 0), byte)),
-                '↑' => arrows.push((position, (-1, 0), byte)),
+                '→' => arrows.push((position, (0, 1))),
+                '←' => arrows.push((position, (0, -1))),
+                '↓' => arrows.push((position, (1, 0))),
+                '↑' => arrows.push((position, (-1, 0))),
                 _ if ports(ch).is_some() => {
                     wires.insert(position, ch);
                 }
@@ -552,16 +926,50 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
                     }]));
                 }
             }
+            source_columns.insert(position, column as isize);
+            grid_chars.insert(position, ch);
             byte += ch.len_utf8();
             column += 1;
+            grid_column += 1;
+        }
+        source_columns.insert((row as isize, grid_column as isize), column as isize);
+        grid_widths.insert(row as isize, grid_column as isize);
+    }
+
+    if !width_errors.is_empty() {
+        let isolated = unknown_width_rows_isolated
+            && unknown_width_rows.iter().all(|unknown_row| {
+                arrows.iter().all(|(position, _)| {
+                    position.0 != unknown_row - 1 && position.0 != unknown_row + 1
+                }) && wires
+                    .keys()
+                    .all(|(row, _)| *row != unknown_row - 1 && *row != unknown_row + 1)
+            });
+        if !isolated {
+            width_errors.sort_by_key(|error: &Diagnostic| (error.row, error.column));
+            return Err(MapError::Connections(width_errors));
         }
     }
 
-    let check_column = |(row, column): Position| -> Result<(), MapError> {
+    let source_column_at = |(row, column): Position| -> isize {
+        if display_segments.is_none() {
+            column
+        } else {
+            source_columns
+                .get(&(row, column))
+                .copied()
+                .unwrap_or_else(|| {
+                    rows.get(row as usize)
+                        .map_or(0, |line| line.chars().count() as isize)
+                })
+        }
+    };
+    let check_column = |position: Position| -> Result<(), MapError> {
+        let (row, column) = position;
         if uncertain.get(&row).is_some_and(|first| column >= *first) {
             Err(MapError::Connections(vec![Diagnostic {
                 row: row as usize + 2,
-                column: column as usize + 1,
+                column: source_column_at(position) as usize + 1,
                 message: "Unicode cell alignment is not supported at this position".into(),
                 hint: "Place this connection before non-ASCII box contents, or use ASCII contents. In string literals, use Unicode escapes such as \\u{1F577}."
                     .into(),
@@ -571,27 +979,25 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
         }
     };
     let box_at = |position| box_at(&boxes, position);
-    let adjacent =
-        |position: Position, byte: usize, direction: Position| -> Result<Position, MapError> {
-            if direction.0 == 0 {
-                Ok(horizontal_adjacent(
-                    rows[position.0 as usize],
-                    position,
-                    byte,
-                    direction.1,
-                ))
-            } else {
-                let next = step(position, direction);
-                check_column(next)?;
-                Ok(next)
+    let adjacent = |position: Position, direction: Position| -> Result<Position, MapError> {
+        if direction.0 == 0 {
+            let mut next = step(position, direction);
+            while grid_chars.get(&next) == Some(&' ') {
+                next = step(next, direction);
             }
-        };
+            Ok(next)
+        } else {
+            let next = step(position, direction);
+            check_column(next)?;
+            Ok(next)
+        }
+    };
     for node in &boxes {
         if matches!(
             node.kind,
             BoxKind::If(_) | BoxKind::While(_) | BoxKind::Label(_)
         ) {
-            check_column((node.row, node.left))?;
+            check_column((node.row, node.grid_left))?;
         }
     }
     let mut outgoing = vec![[None, None]; boxes.len()];
@@ -604,18 +1010,38 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
     let path_error = |position: Position, message: String, hint: &'static str| {
         MapError::Connections(vec![Diagnostic {
             row: position.0 as usize + 2,
-            column: position.1 as usize + 1,
+            column: source_column_at(position) as usize + 1,
             message,
             hint: hint.into(),
         }])
     };
-    for (arrow, direction, byte) in arrows {
+    let mut reject_continuation = |arrow: Position, contact: Position| {
+        let Some((left, right)) = continuation_cells.get(&contact) else {
+            return Ok(());
+        };
+        let mut errors = std::mem::take(&mut width_errors);
+        errors.push(Diagnostic {
+            row: arrow.0 as usize + 2,
+            column: source_column_at(arrow) as usize + 1,
+            message: format!(
+                "path connects to the continuation cell of a multi-cell grapheme \
+                 (line {}, display columns {}-{})",
+                contact.0 + 2,
+                left + 1,
+                right + 1
+            ),
+            hint: "Connect the path at the grapheme's first display cell.".into(),
+        });
+        errors.sort_by_key(|error| (error.row, error.column));
+        Err(MapError::Connections(errors))
+    };
+    for (arrow, direction) in arrows {
         let mut reverse = (-direction.0, -direction.1);
-        let target_position = adjacent(arrow, byte, direction)?;
+        let target_position = adjacent(arrow, direction)?;
         let target = if let Some(target) = box_at(target_position) {
             target
         } else {
-            let source_position = adjacent(arrow, byte, reverse)?;
+            let source_position = adjacent(arrow, reverse)?;
             let missing_source =
                 box_at(source_position).is_none() && !wires.contains_key(&source_position);
             let message = if missing_source {
@@ -625,15 +1051,16 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
             };
             return Err(MapError::Connections(vec![Diagnostic {
                 row: arrow.0 as usize + 2,
-                column: arrow.1 as usize + 1,
+                column: source_column_at(arrow) as usize + 1,
                 message: message.into(),
                 hint: "Horizontal arrows allow spaces before boxes; vertical arrows need a box on the adjacent row.".into(),
             }]));
         };
+        reject_continuation(arrow, target_position)?;
         if matches!(boxes[target].kind, BoxKind::Label(_)) {
             return Err(MapError::Connections(vec![Diagnostic {
                 row: arrow.0 as usize + 2,
-                column: arrow.1 as usize + 1,
+                column: source_column_at(arrow) as usize + 1,
                 message: "arrows must point into executable boxes".into(),
                 hint: "".into(),
             }]));
@@ -641,7 +1068,7 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
         if !contacts.insert((target, step(target_position, reverse))) {
             return Err("paths share a box connection cell".into());
         }
-        let mut position = adjacent(arrow, byte, reverse)?;
+        let mut position = adjacent(arrow, reverse)?;
         let mut source = box_at(position);
         if direction.0 != 0 {
             check_column(arrow)?;
@@ -651,7 +1078,7 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
             if position != step(arrow, reverse) {
                 return Err(MapError::Connections(vec![Diagnostic {
                     row: arrow.0 as usize + 2,
-                    column: arrow.1 as usize + 1,
+                    column: source_column_at(arrow) as usize + 1,
                     message: "gap between wire and arrow".into(),
                     hint: "The last wire must touch the arrow; spaces are allowed only between horizontal arrows and boxes.".into(),
                 }]));
@@ -665,21 +1092,19 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
                     let stop = if row >= first_map_row as isize
                         && row <= last_map_row as isize
                         && column >= 0
-                        && rows
-                            .get(row as usize)
-                            .is_some_and(|line| column as usize <= line.chars().count())
+                        && grid_widths.get(&row).is_some_and(|width| column <= *width)
                     {
                         format!(
                             "Tracing backward stops at line {}, code-point offset {}.",
                             row + 2,
-                            column + 1
+                            source_column_at(position) + 1
                         )
                     } else {
                         "Tracing backward leaves the source map.".into()
                     };
                     return Err(MapError::Connections(vec![Diagnostic {
                         row: arrow.0 as usize + 2,
-                        column: arrow.1 as usize + 1,
+                        column: source_column_at(arrow) as usize + 1,
                         message: "broken path; expected a wire or source box".into(),
                         hint: format!("{stop} Wires must touch with matching ports, including at the source box; spaces are not wires.").into(),
                     }]));
@@ -687,7 +1112,7 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
                 if !used_wires.insert(position) {
                     return Err(MapError::Connections(vec![Diagnostic {
                         row: position.0 as usize + 2,
-                        column: position.1 as usize + 1,
+                        column: source_column_at(position) as usize + 1,
                         message: "cyclic or shared wire is not supported".into(),
                         hint: "".into(),
                     }]));
@@ -701,7 +1126,7 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
                 } else {
                     return Err(MapError::Connections(vec![Diagnostic {
                         row: position.0 as usize + 2,
-                        column: position.1 as usize + 1,
+                        column: source_column_at(position) as usize + 1,
                         message: "wire direction does not match path".into(),
                         hint: "Use a corner whose two ports match the incoming and outgoing directions.".into(),
                     }]));
@@ -712,6 +1137,7 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
             }
         }
         let mut source = source.ok_or("missing source box")?;
+        reject_continuation(arrow, position)?;
         let mut exit = 0;
         if let BoxKind::Label(label) = boxes[source].kind {
             if !used_labels.insert(source) {
@@ -722,10 +1148,10 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
                 ));
             }
             let node = &boxes[source];
-            let label_position = (node.row, node.left);
-            if reverse.0 != 0 && position.1 != node.left {
+            let label_position = (node.row, node.grid_left);
+            if reverse.0 != 0 && position.1 != node.grid_left {
                 return Err(path_error(
-                    label_position,
+                    (node.row, node.grid_left),
                     "vertical label paths must align with '['".into(),
                     "",
                 ));
@@ -742,9 +1168,9 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
             let boundary = (
                 node.row,
                 if reverse.1 <= 0 {
-                    node.left
+                    node.grid_left
                 } else {
-                    node.right - 1
+                    node.grid_right - 1
                 },
             );
             let stem = step(boundary, reverse);
@@ -789,7 +1215,7 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
                 "while"
             };
             return Err(path_error(
-                (node.row, node.left),
+                (node.row, node.grid_left),
                 format!("{kind} exit requires a true or false label"),
                 "",
             ));
@@ -801,6 +1227,11 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
         ordered_exits[source].push((exit, target));
         incoming[target] += 1;
     }
+    drop(reject_continuation);
+    if !width_errors.is_empty() {
+        width_errors.sort_by_key(|error: &Diagnostic| (error.row, error.column));
+        return Err(MapError::Connections(width_errors));
+    }
     let starts: Vec<_> = boxes
         .iter()
         .enumerate()
@@ -808,7 +1239,10 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
         .collect();
     let ends = boxes
         .iter()
-        .filter(|node| matches!(node.kind, BoxKind::End))
+        .filter(|node| {
+            matches!(node.kind, BoxKind::End)
+                || (function_map && matches!(node.kind, BoxKind::Return(_)))
+        })
         .count();
     if starts.len() != 1 || ends == 0 {
         let positions = if starts.is_empty() {
@@ -832,8 +1266,17 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
         };
         return Err(MapError::Diagnostics {
             positions,
-            message: START_END_MESSAGE,
+            message: if function_map {
+                "function map requires exactly one [function start] and at least one [return expression]"
+            } else {
+                START_END_MESSAGE
+            },
         });
+    }
+    if function_map && boxes.iter().any(|node| matches!(node.kind, BoxKind::End)) {
+        return Err(MapError::Message(
+            "numeric functions must return a value instead of using [end]".into(),
+        ));
     }
     let visited = reachable_boxes(&ordered_exits, starts[0]);
     for (index, node) in boxes.iter().enumerate() {
@@ -872,7 +1315,7 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
         }
         errors.push(Diagnostic {
             row: first.0 as usize + 2,
-            column: first.1 as usize + 1,
+            column: source_column_at(first) as usize + 1,
             message: "wire is not part of a connected path".into(),
             hint:
                 "Connect this wire component to a source box and a destination arrow, or remove it."
@@ -932,13 +1375,15 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
         let kind = match &node.kind {
             BoxKind::Start => "start",
             BoxKind::End => "end",
+            BoxKind::Return(_) => "return",
             BoxKind::Instruction(Instruction::Assign(..)) => "assign",
+            BoxKind::Instruction(Instruction::CallAssign(..)) => "call",
             BoxKind::Instruction(Instruction::ChirpText(..)) => "chirp_string",
             BoxKind::Instruction(Instruction::ChirpValue(..)) => "chirp",
             BoxKind::If(_) | BoxKind::While(_) | BoxKind::Label(_) => unreachable!(),
         };
         let expected_in = usize::from(!matches!(node.kind, BoxKind::Start));
-        let expected_out = usize::from(!matches!(node.kind, BoxKind::End));
+        let expected_out = usize::from(!matches!(node.kind, BoxKind::End | BoxKind::Return(_)));
         for (direction, expected, actual) in [
             ("input", expected_in, incoming[index]),
             ("output", expected_out, ordered_exits[index].len()),
@@ -1010,5 +1455,7 @@ pub(super) fn compile_map(rows: &[&str], warnings: &mut Vec<Warning>) -> Result<
         start: starts[0],
         caffeine: 0,
         source_lines: Vec::new(),
+        functions: HashMap::new(),
+        function_order: Vec::new(),
     })
 }

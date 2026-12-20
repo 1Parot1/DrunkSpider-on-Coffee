@@ -8,10 +8,12 @@ import gzip
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import platform
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 from urllib.parse import unquote, urlsplit
@@ -19,12 +21,14 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION_PATTERN = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\Z")
+RELEASE_NOTES_PATTERN = re.compile(
+    r"RELEASE_NOTES_v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\.md\Z"
+)
 ROOT_FILES = {
     "CHANGELOG.md",
     "DrunkSpider-on-Coffee-仕様書.md",
     "LICENSE",
     "README.md",
-    "RELEASE_NOTES_v0.2.0.md",
     "rust-toolchain.toml",
     "試用のお願い.md",
 }
@@ -34,6 +38,23 @@ INCLUDED_PREFIXES = (
     "drunkspider-rust-experiment/src/",
     "drunkspider-rust-experiment/tests/",
     "scripts/",
+    "unicode-data/",
+)
+UNICODE_DATA_DIRECTORY = Path("unicode-data/18.0.0")
+UNICODE_RUNTIME_DATA_FILES = (
+    "DerivedCoreProperties-18.0.0.txt",
+    "DerivedGeneralCategory-18.0.0.txt",
+    "EastAsianWidth-18.0.0.txt",
+    "PropList-18.0.0.txt",
+    "emoji-data-18.0.0.txt",
+    "emoji-variation-sequences-18.0.0.txt",
+    "emoji-sequences-18.0.0.txt",
+    "emoji-zwj-sequences-18.0.0.txt",
+)
+UNICODE_DATA_DISTRIBUTION_FILES = (
+    *UNICODE_RUNTIME_DATA_FILES,
+    "LICENSE.txt",
+    "README.md",
 )
 INCLUDED_FILES = {
     "drunkspider-prototype/README.md",
@@ -44,6 +65,29 @@ INCLUDED_FILES = {
     "drunkspider-rust-experiment/Cargo.toml",
     "drunkspider-rust-experiment/README.md",
 }
+SOURCE_ARCHIVE_REQUIRED_FILES = (
+    ROOT_FILES
+    | INCLUDED_FILES
+    | {
+        "compat-tests/run.py",
+        "compat-tests/materials/hello.dso",
+        "drunkspider-prototype/examples/display-spider.dso",
+        "scripts/test_release_bundle.py",
+        "scripts/test_source_release.py",
+        "scripts/test_verify_offline.py",
+        "scripts/verify_offline.py",
+    }
+    | {
+        f"{UNICODE_DATA_DIRECTORY.as_posix()}/{filename}"
+        for filename in UNICODE_DATA_DISTRIBUTION_FILES
+    }
+)
+
+
+def release_notes_filename(version: str) -> str:
+    if not VERSION_PATTERN.fullmatch(version):
+        raise ValueError("version must look like vX.Y.Z")
+    return f"RELEASE_NOTES_{version}.md"
 
 
 def run(
@@ -71,7 +115,7 @@ def run(
 
 def git_archive(version: str) -> tuple[str, bytes]:
     if not VERSION_PATTERN.fullmatch(version):
-        raise ValueError("version must look like v0.2.0")
+        raise ValueError("version must look like vX.Y.Z")
     root = Path(
         run(["git", "rev-parse", "--show-toplevel"], cwd=ROOT, capture=True)
         .decode("utf-8")
@@ -101,8 +145,13 @@ def git_archive(version: str) -> tuple[str, bytes]:
 
 
 def selected(path: str) -> bool:
-    return path in ROOT_FILES or path in INCLUDED_FILES or any(
-        path.startswith(prefix) for prefix in INCLUDED_PREFIXES
+    return (
+        path in ROOT_FILES
+        or RELEASE_NOTES_PATTERN.fullmatch(path) is not None
+        or path in INCLUDED_FILES
+        or any(
+            path.startswith(prefix) for prefix in INCLUDED_PREFIXES
+        )
     )
 
 
@@ -130,10 +179,23 @@ def add_member(
     archive.addfile(member, data)
 
 
+def source_verification_report(version: str, environment: dict[str, str] | None = None, timeout_status: str = "not run") -> bytes:
+    return (
+        "DrunkSpider source verification report\n"
+        f"version: {version}\n"
+        "archive-kind: source\n"
+        "network-namespace-probe-timeout-test: covered (5 seconds; TimeoutExpired => failure)\n"
+        f"network-namespace-probe-timeout-status: {timeout_status}\n"
+        "checks: required-content, markdown-links, display-sample, offline-legacy, python-tests, rust-tests, compatibility-corpus\n"
+        "note: runtime values and success status are recorded for the actual verification environment.\n"
+        + "".join(f"{key}: {value}\n" for key, value in (environment or {}).items())
+    ).encode("utf-8")
+
+
 def create_archive(version: str, commit: str, snapshot: bytes) -> Path:
+    release_notes = release_notes_filename(version)
     archive_name = f"drunkspider-{version}-source.tar.gz"
     output = ROOT / "dist" / archive_name
-    output.parent.mkdir(parents=True, exist_ok=True)
     top_level = archive_name.removesuffix(".tar.gz")
     directories: set[str] = {top_level}
     files: list[tuple[str, tarfile.TarInfo, bytes]] = []
@@ -161,9 +223,23 @@ def create_archive(version: str, commit: str, snapshot: bytes) -> Path:
                 parent = parent.parent
     if not files:
         raise ValueError("tagged source tree contains no files for the source archive")
-    for required in ROOT_FILES | INCLUDED_FILES:
-        if not any(path == required for path, _, _ in files):
-            raise ValueError(f"tagged source tree is missing required file: {required}")
+    available_files = {path for path, _, _ in files}
+    missing = sorted((SOURCE_ARCHIVE_REQUIRED_FILES | {release_notes}) - available_files)
+    if missing:
+        raise ValueError(
+            "tagged source tree is missing required files: " + ", ".join(missing)
+        )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    report_name = f"drunkspider-{version}-verification.txt"
+    report_content = source_verification_report(version, source_verification_environment(sys.executable), "not run")
+    report_info = tarfile.TarInfo(f"{top_level}/{report_name}")
+    report_info.mode = 0o644
+    report_info.mtime = 0
+    report_info.uid = report_info.gid = 0
+    report_info.uname = report_info.gname = ""
+    report_info.size = len(report_content)
+    directories.add(f"{top_level}")
+
     temporary = output.with_suffix(output.suffix + ".tmp")
     try:
         with temporary.open("wb") as raw:
@@ -178,6 +254,7 @@ def create_archive(version: str, commit: str, snapshot: bytes) -> Path:
                             source,
                             io.BytesIO(content),
                         )
+                    archive.addfile(report_info, io.BytesIO(report_content))
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
@@ -242,42 +319,205 @@ def verify_markdown_links(root: Path) -> int:
     return checked
 
 
+def verify_source_display_sample(root: Path, python: str, rust_binary: Path | None) -> None:
+    sample = root / "drunkspider-prototype" / "examples" / "display-spider.dso"
+    expected = '[☕ = 0]\n[start]→[chirp("🕷️")]\n                    ↓\n                    [end]\n'.encode("utf-8")
+    if not sample.is_file():
+        raise ValueError("source archive is missing display-spider.dso")
+    if sample.read_bytes() != expected:
+        raise ValueError("source archive display-spider.dso differs from the release sample")
+
+    unicode_root = root / UNICODE_DATA_DIRECTORY
+    if not unicode_root.is_dir():
+        raise RuntimeError(
+            f"source display sample: bundled Unicode data directory not found: {unicode_root}"
+        )
+    required_unicode_files = UNICODE_DATA_DISTRIBUTION_FILES
+    missing_unicode_files = [name for name in required_unicode_files if not (unicode_root / name).is_file()]
+    if missing_unicode_files:
+        raise RuntimeError(
+            "source display sample: missing Unicode data files: "
+            + ", ".join(missing_unicode_files)
+        )
+    print(f"Source display sample bundled Unicode data: {unicode_root}")
+
+    environment = os.environ.copy()
+    environment.pop("DRUNKSPIDER_UNICODE_DATA", None)
+    executables = ([python, str(root / "drunkspider-prototype" / "drunkspider.py")],)
+    if rust_binary is not None:
+        executables += ([str(rust_binary)],)
+    for executable in executables:
+        for command in ("check", "run"):
+            result = subprocess.run(
+                executable + [command, str(sample), "--coordinate-mode", "display"],
+                cwd=root,
+                env=environment,
+                capture_output=True,
+                check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"source display sample display {command} failed ({result.returncode}): "
+                    + result.stderr.decode("utf-8", errors="replace")
+                )
+            if result.stderr:
+                raise RuntimeError(f"source display sample display {command} wrote unexpected stderr")
+            if command == "run" and result.stdout != "🕷️\n".encode("utf-8"):
+                raise RuntimeError("source display sample display run produced unexpected output")
+
+
+def source_verification_environment(python: str) -> dict[str, str]:
+    python_version = subprocess.run(
+        [python, "--version"], capture_output=True, text=True, check=False,
+    )
+    python_label = (python_version.stdout or python_version.stderr).strip() or "unknown"
+
+    def tool_version(name: str) -> str:
+        executable = shutil.which(name)
+        if executable is None:
+            return "not found"
+        try:
+            result = subprocess.run(
+                [executable, "--version"], capture_output=True, text=True, check=False,
+            )
+            return result.stdout.strip() or result.stderr.strip() or "unknown"
+        except OSError:
+            return "not found"
+
+    unicode_data = os.environ.get("DRUNKSPIDER_UNICODE_DATA")
+    if not unicode_data:
+        unicode_data = str(ROOT / UNICODE_DATA_DIRECTORY)
+    return {
+        "platform": platform.platform(),
+        "python": python_label,
+        "rustc": tool_version("rustc"),
+        "cargo": tool_version("cargo"),
+        "architecture": platform.machine(),
+        "unicode-data": (str(Path(unicode_data).resolve()) if unicode_data else "not set"),
+    }
+
+
+def verify_source_versions(root: Path, python: str, rust_binary: Path | None, expected_version: str | None = None) -> None:
+    python_result = subprocess.run(
+        [python, str(root / "drunkspider-prototype" / "drunkspider.py"), "--version"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if python_result.returncode != 0:
+        raise RuntimeError("Python --version failed")
+    if python_result.stderr:
+        raise RuntimeError("Python --version wrote unexpected stderr")
+    if python_result.stdout.decode("utf-8", errors="strict").splitlines() != [
+        "DrunkSpider 0.1-preview",
+        "display Unicode 18.0.0 (experimental)",
+    ]:
+        raise RuntimeError("Python --version output mismatch")
+
+    if rust_binary is not None:
+        cargo_toml = root / "drunkspider-rust-experiment" / "Cargo.toml"
+        match = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', cargo_toml.read_text(encoding="utf-8"), re.MULTILINE)
+        if match is None:
+            raise RuntimeError("cannot determine Rust package version")
+        cargo_version = match.group(1)
+        if expected_version is not None:
+            expected = expected_version.removeprefix("v")
+            if cargo_version != expected:
+                raise RuntimeError(
+                    f"Rust Cargo.toml version mismatch: expected {expected}, got {cargo_version}"
+                )
+        rust_result = subprocess.run(
+            [str(rust_binary), "--version"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if rust_result.returncode != 0:
+            raise RuntimeError("Rust --version failed")
+        if rust_result.stderr:
+            raise RuntimeError("Rust --version wrote unexpected stderr")
+        if rust_result.stdout.decode("utf-8", errors="strict").splitlines() != [
+            f"DrunkSpider {cargo_version}",
+            "display Unicode 18.0.0 (experimental)",
+        ]:
+            raise RuntimeError("Rust --version output mismatch with Cargo.toml")
+
+
+def verify_source_report(root: Path, version: str) -> None:
+    report = root / f"drunkspider-{version}-verification.txt"
+    if not report.is_file():
+        raise ValueError("source archive is missing verification report")
+    content = report.read_text(encoding="utf-8")
+    required = (
+        "DrunkSpider source verification report",
+        f"version: {version}",
+        "archive-kind: source",
+        "network-namespace-probe-timeout-test: covered",
+        "network-namespace-probe-timeout-status:",
+        "compatibility-corpus",
+    )
+    missing = [item for item in required if item not in content]
+    if missing:
+        raise ValueError("source verification report is incomplete: " + ", ".join(missing))
+
+
 def verify_archive(
     archive_path: Path,
     python: str,
     rust_binary: Path | None = None,
 ) -> None:
+    print("Source verification environment:")
+    for key, value in source_verification_environment(python).items():
+        print(f"  {key}: {value}")
+    archive_name = archive_path.name
+    match = re.fullmatch(r"drunkspider-(.+)-source\.tar\.gz", archive_name)
+    report_name = f"drunkspider-{match.group(1)}-verification.txt" if match else "drunkspider-verification.txt"
     with tempfile.TemporaryDirectory(prefix="drunkspider-source-verify-") as directory:
         root = safe_extract(archive_path.resolve(), Path(directory))
+        archive_version_match = re.fullmatch(r"drunkspider-(.+)-source", root.name)
+        archive_version = archive_version_match.group(1) if archive_version_match else None
+        required_files = SOURCE_ARCHIVE_REQUIRED_FILES
+        if archive_version is not None:
+            required_files = required_files | {release_notes_filename(archive_version)}
         required = (
-            root / "README.md",
-            root / "CHANGELOG.md",
-            root / "rust-toolchain.toml",
-            root / "compat-tests" / "run.py",
+            *(root / relative_path for relative_path in required_files),
             root / "compat-tests" / "materials",
-            root / "drunkspider-rust-experiment" / "Cargo.lock",
-            root / "drunkspider-rust-experiment" / "Cargo.toml",
-            root / "drunkspider-prototype" / "drunkspider.py",
-            root / "drunkspider-prototype" / "test_drunkspider.py",
-            root / "drunkspider-prototype" / "LICENSE",
-            root / "scripts" / "test_source_release.py",
-            root / "RELEASE_NOTES_v0.2.0.md",
-            root / "DrunkSpider-on-Coffee-仕様書.md",
-            root / "LICENSE",
+            root / report_name,
         )
         missing = [str(path.relative_to(root)) for path in required if not path.exists()]
         if missing:
             raise ValueError(f"source archive is missing required content: {', '.join(missing)}")
+        if match:
+            verify_source_report(root, match.group(1))
         link_count = verify_markdown_links(root)
+        verify_source_versions(root, python, rust_binary, archive_version)
+        verify_source_display_sample(root, python, rust_binary)
         print(f"Verified {link_count} local Markdown links in the source archive.")
         compatibility_environment = os.environ.copy()
         if rust_binary is not None:
             compatibility_environment["DRUNKSPIDER_RUST_BINARY"] = str(
                 rust_binary.resolve()
             )
+        if rust_binary is not None:
+            try:
+                from scripts.verify_offline import verify_offline
+            except ModuleNotFoundError:
+                from verify_offline import verify_offline
+            verify_offline(
+                root / "drunkspider-prototype" / "drunkspider.py",
+                rust_binary,
+                root / "compat-tests" / "materials" / "hello.dso",
+                display_source=(
+                    root
+                    / "drunkspider-prototype"
+                    / "examples"
+                    / "display-spider.dso"
+                ),
+            )
+
         commands = (
             (
-                [python, "-m", "unittest", "scripts.test_source_release"],
+                [python, "-m", "unittest", "scripts.test_source_release", "scripts.test_verify_offline"],
                 root,
                 None,
             ),
@@ -319,7 +559,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest="action", required=True)
     package_parser = subcommands.add_parser("package", help="create archive from a clean Git tag")
-    package_parser.add_argument("version", help="immutable tag at HEAD, for example v0.2.0")
+    package_parser.add_argument("version", help="immutable release tag at HEAD (for example vX.Y.Z)")
     verify_parser = subcommands.add_parser("verify", help="extract archive and run bundled tests")
     verify_parser.add_argument("archive", type=Path)
     verify_parser.add_argument("--python", default=sys.executable)

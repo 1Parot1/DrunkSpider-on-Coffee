@@ -1,0 +1,3 @@
+[☕ = 0]
+
+[start]→[local filename = "coffee.dso"]→[prefix = startsWith(filename, "coffee")]→[chirp(prefix)]→[suffix = endsWith(filename, ".dso")]→[chirp(suffix)]→[filename = "iced.txt"]→[prefix = startsWith(filename, "coffee")]→[chirp(prefix)]→[suffix = endsWith(filename, ".dso")]→[chirp(suffix)]→[end]

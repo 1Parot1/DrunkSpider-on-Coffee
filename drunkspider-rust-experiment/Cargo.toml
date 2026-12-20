@@ -1,7 +1,9 @@
 [package]
 name = "drunkspider-rust-experiment"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 
 [dependencies]
+icu_segmenter = { version = "=2.4.0", features = ["unstable"] }
+sha2 = "=0.10.9"

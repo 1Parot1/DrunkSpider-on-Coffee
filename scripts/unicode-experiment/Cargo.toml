@@ -1,0 +1,13 @@
+[package]
+name = "drunkspider-grapheme-experiment"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+icu_segmenter = { version = "=2.4.0", features = ["unstable"] }
+sha2 = "=0.10.9"
+
+[[bin]]
+name = "width-subset-experiment"
+path = "src/width_subset_main.rs"

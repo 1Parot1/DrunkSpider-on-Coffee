@@ -1,0 +1,3 @@
+[☕ = 0]
+
+[start]→[chirp(length("coffee"))]→[chirp(trim(" coffee "))]→[chirp(containsText("coffee", "fee"))]→[end]

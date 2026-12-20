@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[chirp(length(trim(" coffee ")))]→[chirp(findText(replace("a,b", ",", ""), "b"))]→[chirp(containsText(trim(" coffee "), "fee"))]→[end]

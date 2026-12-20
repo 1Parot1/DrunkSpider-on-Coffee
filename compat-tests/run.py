@@ -36,6 +36,11 @@ DIAGNOSTIC_MARKER = re.compile(r": (?:error|warning): ")
 
 CATEGORY_PATTERNS = (
     ("broken-path", re.compile(r"^broken path(?:;|$)")),
+    (
+        "unknown-display-width",
+        re.compile(r"^cannot determine display width for instruction box"),
+    ),
+    ("invalid-box", re.compile(r"^unsupported or invalid box(?:\s|$)")),
     ("caffeine-exhausted", re.compile(r"^caffeine exhausted before while body$")),
     ("undefined-variable", re.compile(r"^undefined variable:")),
     ("unreachable-box", re.compile(r"^unreachable box:")),
@@ -67,6 +72,46 @@ class ProcessResult:
 
 def describe_bytes(value: bytes) -> str:
     return repr(value.decode("utf-8", errors="backslashreplace"))
+
+
+def legacy_display_view(value: bytes) -> bytes:
+    text = value.decode("utf-8", errors="replace")
+    output: list[str] = []
+    index = 0
+    while index < len(text):
+        prefix = next(
+            (item for item in ('[raw] "', '[escaped] "') if text.startswith(item, index)),
+            None,
+        )
+        if prefix is None:
+            output.append(text[index])
+            index += 1
+            continue
+        index += len(prefix)
+        while index < len(text):
+            char = text[index]
+            index += 1
+            if char == '"':
+                break
+            if char != "\\" or index >= len(text):
+                output.append(char)
+                continue
+            if text[index] in {'\\', '"'}:
+                output.append(text[index])
+                index += 1
+                continue
+            if text.startswith("u{", index):
+                end = text.find("}", index + 2)
+                if end >= 0:
+                    try:
+                        output.append(chr(int(text[index + 2:end], 16)))
+                    except (ValueError, OverflowError):
+                        output.append("\\")
+                    else:
+                        index = end + 1
+                        continue
+            output.append("\\")
+    return "".join(output).encode("utf-8")
 
 
 def case_file(case_dir: Path, relative_path: str) -> Path:
@@ -157,11 +202,23 @@ def load_case(case_json: Path) -> dict[str, Any]:
         items = stderr_spec.get("items")
         if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
             raise ValueError(f"{case_json}: diagnostics mode requires an array of objects")
+        for field in ("contains", "not_contains"):
+            values = stderr_spec.get(field, [])
+            if not isinstance(values, list) or not all(
+                isinstance(item, str) for item in values
+            ):
+                raise ValueError(
+                    f"{case_json}: diagnostics {field} must be an array of strings"
+                )
     if "interrupt_on_stderr" in case and (
         not isinstance(case["interrupt_on_stderr"], str)
         or not case["interrupt_on_stderr"]
     ):
         raise ValueError(f"{case_json}: interrupt_on_stderr must be non-empty text")
+    if "requires_unicode_data" in case and not isinstance(
+        case["requires_unicode_data"], bool
+    ):
+        raise ValueError(f"{case_json}: requires_unicode_data must be a boolean")
     return case
 
 
@@ -350,7 +407,7 @@ def diagnostic_kind(message: str) -> str:
 
 
 def diagnostics_from(stderr: bytes) -> list[dict[str, int | str]]:
-    text = stderr.decode("utf-8", errors="replace")
+    text = legacy_display_view(stderr).decode("utf-8", errors="replace")
     diagnostics: list[dict[str, int | str]] = []
     for line in text.splitlines():
         match = POSITIONED_DIAGNOSTIC.match(line)
@@ -476,14 +533,16 @@ def verify_result(
             failures.append(f"{label}: trailing_newlines must be a non-negative integer")
             return failures
         expected_stderr += b"\n" * trailing_newlines
-        if result.stderr != expected_stderr:
+        actual_stderr = legacy_display_view(result.stderr)
+        if actual_stderr != expected_stderr:
             failures.append(
-                f"{label}: stderr {describe_bytes(result.stderr)}, "
+                f"{label}: stderr {describe_bytes(actual_stderr)}, "
                 f"expected {describe_bytes(expected_stderr)}"
             )
     elif mode == "prefix":
         expected_stderr = expected_bytes(case_dir, stderr_spec.get("file"))
-        if not result.stderr.startswith(expected_stderr):
+        actual_stderr = legacy_display_view(result.stderr)
+        if not actual_stderr.startswith(expected_stderr):
             failures.append(
                 f"{label}: stderr does not start with expected transcript "
                 f"{describe_bytes(expected_stderr)}"
@@ -497,7 +556,7 @@ def verify_result(
         missing = [
             item
             for item in stderr_spec.get("items", [])
-            if item.encode("utf-8") not in result.stderr
+            if item.encode("utf-8") not in legacy_display_view(result.stderr)
         ]
         if missing:
             failures.append(f"{label}: stderr is missing required content {missing!r}")
@@ -519,6 +578,19 @@ def verify_result(
                 f"{label}: stderr contained no recognized diagnostics: "
                 f"{describe_bytes(result.stderr)}"
             )
+        actual_text = legacy_display_view(result.stderr)
+        missing = [
+            item for item in stderr_spec.get("contains", [])
+            if item.encode("utf-8") not in actual_text
+        ]
+        if missing:
+            failures.append(f"{label}: diagnostic text is missing {missing!r}")
+        unexpected = [
+            item for item in stderr_spec.get("not_contains", [])
+            if item.encode("utf-8") in actual_text
+        ]
+        if unexpected:
+            failures.append(f"{label}: diagnostic text unexpectedly contains {unexpected!r}")
     else:
         failures.append(f"{label}: unsupported stderr mode {mode!r}")
     return failures
@@ -566,23 +638,44 @@ def run_case(
             failures.append("Python/Rust: stdout differs")
 
         stderr_spec = case["expected"]["stderr"]
-        if stderr_spec["mode"] == "exact" and python_result.stderr != rust_result.stderr:
+        if (
+            stderr_spec["mode"] == "exact"
+            and legacy_display_view(python_result.stderr)
+            != legacy_display_view(rust_result.stderr)
+        ):
             failures.append("Python/Rust: stderr differs")
         elif stderr_spec["mode"] == "prefix":
             expected_prefix = expected_bytes(case_json.parent.resolve(), stderr_spec["file"])
             if (
-                not python_result.stderr.startswith(expected_prefix)
-                or not rust_result.stderr.startswith(expected_prefix)
+                not legacy_display_view(python_result.stderr).startswith(expected_prefix)
+                or not legacy_display_view(rust_result.stderr).startswith(expected_prefix)
             ):
                 failures.append("Python/Rust: SpiderCam transcript prefix differs")
         elif stderr_spec["mode"] == "contains":
             for item in stderr_spec["items"]:
                 encoded = item.encode("utf-8")
-                if encoded not in python_result.stderr or encoded not in rust_result.stderr:
+                if (
+                    encoded not in legacy_display_view(python_result.stderr)
+                    or encoded not in legacy_display_view(rust_result.stderr)
+                ):
                     failures.append(f"Python/Rust: missing shared stderr fragment {item!r}")
         elif stderr_spec["mode"] == "diagnostics":
             if diagnostics_from(python_result.stderr) != diagnostics_from(rust_result.stderr):
                 failures.append("Python/Rust: diagnostic classifications or positions differ")
+            for item in stderr_spec.get("contains", []):
+                encoded = item.encode("utf-8")
+                if (
+                    encoded not in legacy_display_view(python_result.stderr)
+                    or encoded not in legacy_display_view(rust_result.stderr)
+                ):
+                    failures.append(f"Python/Rust: missing shared diagnostic text {item!r}")
+            for item in stderr_spec.get("not_contains", []):
+                encoded = item.encode("utf-8")
+                if (
+                    encoded in legacy_display_view(python_result.stderr)
+                    or encoded in legacy_display_view(rust_result.stderr)
+                ):
+                    failures.append(f"Python/Rust: unexpected shared diagnostic text {item!r}")
     return failures
 
 
@@ -619,8 +712,17 @@ def main() -> int:
             raise ValueError("case ids must be unique")
         validate_curriculum_coverage(case_ids)
         failures: list[str] = []
+        passed_cases = 0
+        skipped_cases = 0
+        bundled_unicode_data = ROOT.parent / "unicode-data" / "18.0.0"
+        if not environment.get("DRUNKSPIDER_UNICODE_DATA") and bundled_unicode_data.is_dir():
+            environment["DRUNKSPIDER_UNICODE_DATA"] = str(bundled_unicode_data)
         for case_json in case_files:
             case = load_case(case_json)
+            if case.get("requires_unicode_data") and not environment.get("DRUNKSPIDER_UNICODE_DATA"):
+                print(f"SKIP {case['id']} (bundled Unicode data is missing)")
+                skipped_cases += 1
+                continue
             case_failures = run_case(case_json, PYTHON_CLI, rust_cli, environment)
             if case_failures:
                 failures.extend(f"{case['id']}: {failure}" for failure in case_failures)
@@ -629,13 +731,14 @@ def main() -> int:
                     print(f"  {failure}")
             else:
                 print(f"PASS {case['id']}")
+                passed_cases += 1
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"compatibility runner failed: {error}", file=sys.stderr)
         return 2
     if failures:
         print(f"{len(failures)} compatibility check(s) failed", file=sys.stderr)
         return 1
-    print(f"{len(case_files)} compatibility case(s) passed")
+    print(f"{passed_cases} compatibility case(s) passed; {skipped_cases} skipped")
     return 0
 
 

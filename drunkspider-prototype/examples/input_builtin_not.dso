@@ -1,0 +1,3 @@
+[☕ = 0]
+
+[start]→[ready = true]→[chirp(toString(!ready))]→[chirp(toString(!(1 == 1)))]→[chirp(toString(!containsText("coffee", "tea")))]→[end]

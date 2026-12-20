@@ -1,0 +1,4 @@
+[☕ = 0]
+function is_in_range(value, low, high) returns
+[function start]→[return (value >= low) && (value <= high)]
+[start]→[chirp(is_in_range(5, 1, 10))]→[chirp(is_in_range(12, 1, 10))]→[end]

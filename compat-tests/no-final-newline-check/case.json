@@ -1,0 +1,16 @@
+{
+  "id": "no-final-newline-check",
+  "command": [
+    "check"
+  ],
+  "source": "no-final-newline.dso",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": null,
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

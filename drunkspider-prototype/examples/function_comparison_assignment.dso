@@ -1,0 +1,5 @@
+[☕ = 0]
+function score() returns
+[function start]→[return 4]
+
+[start]→[local above_threshold = !((score() > 3))]→[chirp(above_threshold)]→[chirp((3 < score()))]→[end]

@@ -1,0 +1,9 @@
+[☕ = 0]
+
+                                                                                                                            [start]
+                                                                                                                            ↓
+[end]←[chirp("no fly")]←[true]─[if(!found)]←[chirp(missing)]←[missing = !found]←[found = containsText(food, "fly")]←[input]─[eat 🪰 as food]
+                               │                                                                                            │
+                               [false]                                                                                      [done]
+                               ↓                                                                                            ↓
+                               [chirp("fly found")]→[end]                                                                   [chirp("done")]→[end]

@@ -11,9 +11,11 @@
       "items": [
         "run",
         "check",
+        "--version",
         "--spidercam",
         "--spidercam-step",
         "--strict-unreachable",
+        "--coordinate-mode",
         "show this help",
         "show live box states",
         "show box states and wait for Enter",

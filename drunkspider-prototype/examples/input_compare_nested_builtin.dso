@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[matched = length(trim(" coffee ")) == 6]→[chirp(matched)]→[chirp(findText(replace("a,b", ",", ""), "b") == 1)]→[end]

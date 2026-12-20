@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[label = "score: " + toString(40) + "+" + toString(2)]→[chirp(label)]→[number = 20 + 20 + length("xx")]→[chirp(number)]→[grouped = (1 + 2 + 3)]→[chirp(grouped)]→[chirp(("co" + "ffee"))]→[end]

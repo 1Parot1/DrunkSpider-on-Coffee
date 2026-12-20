@@ -1,0 +1,3 @@
+[☕ = 0]
+
+[start]→[chirp(toString(1 + 1 == 2))]→[chirp(canConvertToNumber(1 != 2))]→[chirp(startsWith(toString(1 == 1), "tr"))]→[end]

@@ -1,0 +1,9 @@
+[☕ = 0]
+
+                                                                                                          [start]
+                                                                                                          ↓
+[end]←[chirp(last)]←[chirp(first)]←[last = substring(food, 6, 9)]←[first = substring(food, 0, 5)]←[input]─[eat 🪰 as food]
+                                                                                                          │
+                                                                                                          [done]
+                                                                                                          ↓
+                                                                                                          [chirp("done")]→[end]

@@ -1,0 +1,9 @@
+{
+  "id": "coordinate-display-rgi-regional-indicator-triplet-trailing-spacing-mark-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/rgi-regional-indicator-triplet-trailing-spacing-mark-unknown-width.dso",
+  "args": ["--coordinate-mode", "display"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {"exit_code": 2, "stdout": null, "stderr": {"mode": "diagnostics", "items": [{"severity": "error", "kind": "unknown-display-width", "line": 2, "column": 9}]}}
+}

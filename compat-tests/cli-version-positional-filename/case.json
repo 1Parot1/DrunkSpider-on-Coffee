@@ -1,0 +1,14 @@
+{
+  "id": "cli-version-positional-filename",
+  "command": ["check", "--"],
+  "source": "--version",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": null,
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+[☕ = 0]
+
+function next_value(n) returns
+[function start]→[local temp = n + 1]→[return temp]
+
+[start]→[web temp = 100]→[local answer = next_value(1)]→[chirp(answer)]→[answer = next_value(10)]→[chirp(answer)]→[chirp(web temp)]→[end]
