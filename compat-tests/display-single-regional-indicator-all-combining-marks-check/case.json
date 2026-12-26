@@ -1,0 +1,24 @@
+{
+  "id": "coordinate-display-single-regional-indicator-all-combining-marks-check",
+  "command": ["check"],
+  "source": "../display-coordinate-fixtures/single-regional-indicator-all-combining-marks.dso",
+  "args": ["--coordinate-mode", "display"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": ["single regional indicator"]
+    }
+  }
+}

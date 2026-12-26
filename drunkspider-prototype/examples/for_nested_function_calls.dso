@@ -1,0 +1,10 @@
+[☕ = 2]
+function inner() returns
+[function start]→[web calls = calls + 1]→[web steps = steps + 1]→[return steps]
+function outer(value) returns
+[function start]→[web calls = calls + 1]→[return value]
+[start]→[web calls = 0]→[web steps = 0]→[for (i = outer(inner()); i < 3; i = outer(inner()))]─[true]→[chirp(i)]→[continue]
+                                                                               │
+                                                                               [false]
+                                                                               ↓
+                                                                               [chirp(calls)]→[end]

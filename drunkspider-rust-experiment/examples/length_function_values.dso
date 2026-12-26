@@ -1,0 +1,7 @@
+[☕ = 0]
+function codepoints(text) returns
+[function start]→[return length(text)]
+function has_two_codepoints(text) returns
+[function start]→[return length(text) == 2]
+
+[start]→[text = "e\u{301}"]→[chirp(length(text))]→[chirp(length(text) + 1)]→[chirp(length("☕" + "🕷"))]→[chirp(codepoints("coffee"))]→[chirp(has_two_codepoints("e\u{301}"))]→[length("discarded")]→[end]

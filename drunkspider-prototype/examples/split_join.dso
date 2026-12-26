@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[items = split("a,,b,", ",")]→[chirp(items)]→[joined = join(items, "|")]→[chirp(joined)]→[chirp(length(items))]→[shown = toString(items)]→[chirp(shown)]→[characters = split("蜘蛛", "")]→[chirp(join(characters, "-"))]→[empty = split("", "")]→[chirp(empty)]→[empty = split("", ",")]→[chirp(empty)]→[chirp(join(empty, ","))]→[end]

@@ -1,0 +1,25 @@
+{
+  "id": "coordinate-display-noncharacter-no-source-context-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/noncharacter-code-point.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": ["noncharacter U+FDD0", "U+FDD0"],
+      "not_contains": ["  2 | ", ">>", "source context omitted"]
+    }
+  }
+}

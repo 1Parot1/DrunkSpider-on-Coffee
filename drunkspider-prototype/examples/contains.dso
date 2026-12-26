@@ -1,0 +1,8 @@
+[☕ = 0]
+function has_item(items, value) returns
+[function start]→[if(contains(items, value))]─[true]→[return true]
+                  │
+                  [false]
+                  ↓
+                  [return false]
+[start]→[items = split("a,b,a", ",")]→[found = contains(items, "a")]→[missing = contains(items, "z")]→[different_type = contains(items, true)]→[chirp(found)]→[chirp(missing)]→[chirp(different_type)]→[chirp(!contains(items, "z"))]→[empty = split("", "")]→[chirp(contains(empty, "a"))]→[query = split("same", "")]→[query_copy = copyList(query)]→[container = split("", "")]→[push(container, query)]→[chirp(contains(container, query_copy))]→[cycle_a = split("", "")]→[push(cycle_a, cycle_a)]→[cycle_b = split("", "")]→[push(cycle_b, cycle_b)]→[cycle_container = split("", "")]→[push(cycle_container, cycle_a)]→[chirp(contains(cycle_container, cycle_b))]→[chirp(has_item(items, "a"))]→[end]

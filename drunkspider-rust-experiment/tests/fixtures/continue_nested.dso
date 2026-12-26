@@ -1,0 +1,6 @@
+[☕ = 5]
+[start]→[while (true)]─[true]→[for (j = 0; j < 2; j = j + 1)]─[true]→[chirp("inner")]→[continue]
+        │                             │
+        [false]                       [false]
+        ↓                             ↓
+        [end]                         [chirp("inner-exit")]→[break]

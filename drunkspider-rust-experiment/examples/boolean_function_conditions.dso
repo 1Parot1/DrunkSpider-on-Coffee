@@ -1,0 +1,9 @@
+[☕ = 0]
+function is_ready(value) returns
+[function start]→[return value]
+
+[start]→[if(!((is_ready(false))))]─[true]→[chirp("ready")]→[end]
+        │
+        [false]
+        ↓
+        [chirp("not ready")]→[end]

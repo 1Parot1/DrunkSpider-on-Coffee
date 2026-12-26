@@ -9,6 +9,47 @@ use std::path::Path;
 type Range = (u32, u32, String);
 pub(super) type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+#[derive(Debug)]
+pub(super) struct ClusterWidthError {
+    pub(super) cluster: Option<String>,
+    pub(super) reason: String,
+}
+
+impl ClusterWidthError {
+    pub(super) fn new(cluster: &str, reason: impl Into<String>) -> Self {
+        Self {
+            cluster: Some(cluster.to_owned()),
+            reason: reason.into(),
+        }
+    }
+}
+
+impl From<&str> for ClusterWidthError {
+    fn from(reason: &str) -> Self {
+        Self {
+            cluster: None,
+            reason: reason.to_owned(),
+        }
+    }
+}
+
+impl From<String> for ClusterWidthError {
+    fn from(reason: String) -> Self {
+        Self {
+            cluster: None,
+            reason,
+        }
+    }
+}
+
+impl std::fmt::Display for ClusterWidthError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.reason)
+    }
+}
+
+impl Error for ClusterWidthError {}
+
 fn read_data(dir: &Path, name: &str, expected: &str) -> Result<String> {
     let path = dir.join(name);
     let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -374,6 +415,71 @@ fn indic_conjunct(points: &[u32]) -> bool {
     joins > 0
 }
 
+fn indic_nukta_conjunct(points: &[u32]) -> bool {
+    matches!(
+        points,
+        [first, 0x093c, 0x094d, last]
+            if (0x0915..=0x0939).contains(first) && (0x0915..=0x0939).contains(last)
+    )
+}
+
+const NUKTA_CONSONANT_DECOMPOSITIONS: [(u32, u32); 8] = [
+    (0x0958, 0x0915),
+    (0x0959, 0x0916),
+    (0x095a, 0x0917),
+    (0x095b, 0x091c),
+    (0x095c, 0x0921),
+    (0x095d, 0x0922),
+    (0x095e, 0x092b),
+    (0x095f, 0x092f),
+];
+
+fn nukta_consonant_end(points: &[u32], index: usize) -> Option<usize> {
+    let code = *points.get(index)?;
+    if NUKTA_CONSONANT_DECOMPOSITIONS
+        .iter()
+        .any(|(precomposed, _)| *precomposed == code)
+    {
+        return Some(index + 1);
+    }
+    if NUKTA_CONSONANT_DECOMPOSITIONS
+        .iter()
+        .any(|(_, consonant)| *consonant == code)
+        && points.get(index + 1) == Some(&0x093c)
+    {
+        return Some(index + 2);
+    }
+    None
+}
+
+fn indic_precomposed_nukta_conjunct(points: &[u32]) -> bool {
+    matches!(
+        points,
+        [first, 0x094d, last]
+            if NUKTA_CONSONANT_DECOMPOSITIONS
+                .iter()
+                .any(|(precomposed, _)| *precomposed == *first)
+                && (0x0915..=0x0939).contains(last)
+    )
+}
+
+fn indic_canonical_nukta_conjunct(points: &[u32]) -> bool {
+    let Some(left_end) = nukta_consonant_end(points, 0) else {
+        return false;
+    };
+    if points.get(left_end) != Some(&0x094d) {
+        return false;
+    }
+    nukta_consonant_end(points, left_end + 1) == Some(points.len())
+}
+
+fn indic_trailing_nukta_conjunct(points: &[u32]) -> bool {
+    if points.len() < 3 || !(0x0915..=0x0939).contains(&points[0]) || points[1] != 0x094d {
+        return false;
+    }
+    nukta_consonant_end(points, 2) == Some(points.len())
+}
+
 pub(super) struct WidthData {
     categories: Vec<Range>,
     east_asian: Vec<Range>,
@@ -483,6 +589,15 @@ impl WidthData {
         if indic_conjunct(&points) {
             return Ok(Width::Cells(2));
         }
+        if indic_nukta_conjunct(&points) {
+            return Ok(Width::Cells(2));
+        }
+        if indic_precomposed_nukta_conjunct(&points) || indic_canonical_nukta_conjunct(&points) {
+            return Ok(Width::Cells(2));
+        }
+        if indic_trailing_nukta_conjunct(&points) {
+            return Ok(Width::Cells(2));
+        }
         if points.len() == 3
             && (0x0915..=0x0939).contains(&points[0])
             && points[1..] == [0x094d, 0x200c]
@@ -549,6 +664,14 @@ impl WidthData {
                 let last_indicator = if pair { points[1] } else { base };
                 return Ok(if self.variations.contains(&(last_indicator, *selector)) {
                     Width::Unsupported
+                } else if pair && !self.flags.contains(&(base, points[1])) {
+                    Width::Unknown(format!(
+                        "non-RGI flag; undefined variation U+{last_indicator:04X} U+{selector:04X}"
+                    ))
+                } else if !pair {
+                    Width::Unknown(format!(
+                        "single regional indicator; undefined variation U+{last_indicator:04X} U+{selector:04X}"
+                    ))
                 } else {
                     Width::Unknown(format!(
                         "undefined variation U+{last_indicator:04X} U+{:04X}",
@@ -611,7 +734,10 @@ impl WidthData {
     }
 
     #[allow(dead_code)]
-    pub(super) fn display_segments(&self, text: &str) -> Result<Vec<(usize, usize, u8)>> {
+    pub(super) fn display_segments(
+        &self,
+        text: &str,
+    ) -> std::result::Result<Vec<(usize, usize, u8)>, ClusterWidthError> {
         let boundaries: Vec<_> = GraphemeClusterSegmenter::new_neo()
             .segment_str(text)
             .collect();
@@ -623,16 +749,14 @@ impl WidthData {
             let start = pair[0];
             let end = pair[1];
             let cluster = &text[start..end];
-            let width = match self.width(cluster)? {
+            let width = match self
+                .width(cluster)
+                .map_err(|error| ClusterWidthError::new(cluster, error.to_string()))?
+            {
                 Width::Cells(width) => width,
-                Width::Unknown(reason) => return Err(reason.into()),
+                Width::Unknown(reason) => return Err(ClusterWidthError::new(cluster, reason)),
                 Width::Unsupported => {
-                    let points = cluster
-                        .chars()
-                        .map(|ch| format!("U+{:04X}", u32::from(ch)))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    return Err(format!("unsupported display cluster {points}").into());
+                    return Err(ClusterWidthError::new(cluster, "unsupported cluster"));
                 }
             };
             segments.push((start, end, width));
@@ -694,14 +818,17 @@ mod tests {
     fn unknown_width_reasons_distinguish_codepoint_categories() {
         let data = WidthData {
             categories: vec![
+                (0x0308, 0x0308, "Mn".into()),
                 (0x0378, 0x0378, "Cn".into()),
                 (0xe000, 0xe000, "Co".into()),
                 (0xfdd0, 0xfdd0, "Cn".into()),
+                (0xfe0e, 0xfe0e, "Mn".into()),
                 (0xfe0f, 0xfe0f, "Mn".into()),
             ],
             east_asian: vec![],
             properties: vec![
                 (0xfdd0, 0xfdd0, "Noncharacter_Code_Point".into()),
+                (0xfe0e, 0xfe0e, "Variation_Selector".into()),
                 (0xfe0f, 0xfe0f, "Variation_Selector".into()),
             ],
             emoji: vec![],
@@ -720,6 +847,9 @@ mod tests {
         ] {
             assert_eq!(data.width(text).unwrap(), Width::Unknown(expected.into()));
         }
+        let cluster_error = data.display_segments("\u{378}\u{308}").unwrap_err();
+        assert_eq!(cluster_error.cluster.as_deref(), Some("\u{378}\u{308}"));
+        assert_eq!(cluster_error.reason, "unassigned code point U+0378");
         assert_eq!(
             data.display_width("\u{fdd0}").unwrap_err().to_string(),
             "noncharacter U+FDD0"
@@ -731,11 +861,31 @@ mod tests {
             "unassigned code point U+0378; undefined variation U+0378 U+FE0F"
         );
         assert_eq!(
+            data.display_width("\u{378}\u{fe0e}")
+                .unwrap_err()
+                .to_string(),
+            "unassigned code point U+0378; undefined variation U+0378 U+FE0E"
+        );
+        assert_eq!(
             data.display_width("\u{fdd0}\u{fe0f}")
                 .unwrap_err()
                 .to_string(),
             "noncharacter U+FDD0"
         );
+        assert_eq!(
+            data.display_width("\u{fdd0}\u{fe0e}")
+                .unwrap_err()
+                .to_string(),
+            "noncharacter U+FDD0"
+        );
+        for selector in ['\u{fe0e}', '\u{fe0f}'] {
+            assert_eq!(
+                data.display_width(&format!("\u{e000}{selector}"))
+                    .unwrap_err()
+                    .to_string(),
+                "private-use code point U+E000"
+            );
+        }
     }
 
     #[test]
@@ -757,6 +907,93 @@ mod tests {
             rgi_zwj: HashSet::new(),
         };
         assert_eq!(data.width("🇯🇵\u{fe0f}").unwrap(), Width::Unsupported);
+        let cluster_error = data.display_segments("🇯🇵\u{fe0f}").unwrap_err();
+        assert_eq!(cluster_error.cluster.as_deref(), Some("🇯🇵\u{fe0f}"));
+        assert_eq!(cluster_error.reason, "unsupported cluster");
+    }
+
+    #[test]
+    fn display_segments_wraps_unexpected_width_data_with_cluster() {
+        let data = WidthData {
+            categories: vec![(0x0041, 0x0041, "Lu".into()), (0x6f22, 0x6f22, "Lo".into())],
+            east_asian: vec![
+                (0x0041, 0x0041, "invalid".into()),
+                (0x6f22, 0x6f22, "W".into()),
+            ],
+            properties: vec![],
+            emoji: vec![],
+            variations: HashSet::new(),
+            basic_emoji: vec![],
+            flags: HashSet::new(),
+            keycaps: HashSet::new(),
+            modifiers: HashSet::new(),
+            tags: HashSet::new(),
+            rgi_zwj: HashSet::new(),
+        };
+        assert_eq!(data.width("漢").unwrap(), Width::Cells(2));
+        let error = data.display_segments("漢A").unwrap_err();
+        assert_eq!(error.cluster.as_deref(), Some("A"));
+        assert_eq!(error.reason, "unexpected East Asian Width: invalid");
+    }
+
+    #[test]
+    fn regional_indicator_variation_reasons_are_ordered() {
+        let data = regional_indicator_test_data();
+        assert_eq!(
+            data.width("🇦\u{fe0f}").unwrap(),
+            Width::Unknown("single regional indicator; undefined variation U+1F1E6 U+FE0F".into())
+        );
+        assert_eq!(
+            data.width("🇦🇦\u{fe0f}").unwrap(),
+            Width::Unknown("non-RGI flag; undefined variation U+1F1E6 U+FE0F".into())
+        );
+        assert_eq!(
+            data.width("🇯🇵\u{fe0f}").unwrap(),
+            Width::Unknown("undefined variation U+1F1F5 U+FE0F".into())
+        );
+    }
+
+    #[test]
+    fn regional_indicator_mark_and_variation_mixes_are_unsupported() {
+        let data = regional_indicator_test_data();
+        for indicator in ["🇦", "🇦🇦", "🇯🇵"] {
+            for mark in ["\u{0308}", "\u{093e}", "\u{20dd}"] {
+                for selector in ["\u{fe0e}", "\u{fe0f}"] {
+                    for text in [
+                        format!("{indicator}{mark}{selector}"),
+                        format!("{indicator}{selector}{mark}"),
+                    ] {
+                        assert_eq!(data.width(&text).unwrap(), Width::Unsupported, "{text}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn regional_indicator_test_data() -> WidthData {
+        WidthData {
+            categories: vec![
+                (0x0308, 0x0308, "Mn".into()),
+                (0x093e, 0x093e, "Mc".into()),
+                (0x20dd, 0x20dd, "Me".into()),
+                (0xfe0e, 0xfe0e, "Mn".into()),
+                (0xfe0f, 0xfe0f, "Mn".into()),
+                (0x1f1e6, 0x1f1ff, "So".into()),
+            ],
+            east_asian: vec![],
+            properties: vec![
+                (0xfe0e, 0xfe0e, "Variation_Selector".into()),
+                (0xfe0f, 0xfe0f, "Variation_Selector".into()),
+            ],
+            emoji: vec![],
+            variations: HashSet::new(),
+            basic_emoji: vec![],
+            flags: HashSet::from([(0x1f1ef, 0x1f1f5)]),
+            keycaps: HashSet::new(),
+            modifiers: HashSet::new(),
+            tags: HashSet::new(),
+            rgi_zwj: HashSet::new(),
+        }
     }
 
     #[test]
@@ -847,6 +1084,79 @@ mod tests {
             &[0x0915, 0x094d, 0x200d, 0x0958],
         ] {
             assert!(!indic_conjunct(bad));
+        }
+    }
+
+    #[test]
+    fn indic_nukta_pattern_requires_one_nukta_before_linker() {
+        assert!(indic_nukta_conjunct(&[0x0915, 0x093c, 0x094d, 0x0924]));
+        assert!(indic_nukta_conjunct(&[0x0939, 0x093c, 0x094d, 0x0915]));
+        for bad in [
+            &[0x0915, 0x094d, 0x093c, 0x0924][..],
+            &[0x0915, 0x093c, 0x094d][..],
+            &[0x0914, 0x093c, 0x094d, 0x0924][..],
+            &[0x0915, 0x093c, 0x094d, 0x093a][..],
+            &[0x0915, 0x093c, 0x093c, 0x094d, 0x0924][..],
+        ] {
+            assert!(!indic_nukta_conjunct(bad));
+        }
+    }
+
+    #[test]
+    fn indic_precomposed_nukta_pattern_requires_linker_and_consonant() {
+        assert!(indic_precomposed_nukta_conjunct(&[0x0958, 0x094d, 0x0924]));
+        assert!(indic_precomposed_nukta_conjunct(&[0x095f, 0x094d, 0x0939]));
+        assert!(!indic_precomposed_nukta_conjunct(&[0x0915, 0x094d, 0x0924]));
+        assert!(!indic_precomposed_nukta_conjunct(&[
+            0x0958, 0x093c, 0x094d, 0x0924
+        ]));
+        assert!(!indic_precomposed_nukta_conjunct(&[0x0958, 0x094d, 0x093a]));
+        assert!(!indic_precomposed_nukta_conjunct(&[0x0958, 0x094d]));
+    }
+
+    #[test]
+    fn indic_canonical_nukta_conjunct_accepts_all_representations() {
+        for (precomposed_left, decomposed_left) in NUKTA_CONSONANT_DECOMPOSITIONS {
+            for (precomposed_right, decomposed_right) in NUKTA_CONSONANT_DECOMPOSITIONS {
+                for left in [vec![precomposed_left], vec![decomposed_left, 0x093c]] {
+                    for right in [vec![precomposed_right], vec![decomposed_right, 0x093c]] {
+                        let mut points = left.clone();
+                        points.push(0x094d);
+                        points.extend(right);
+                        assert!(indic_canonical_nukta_conjunct(&points));
+                    }
+                }
+            }
+        }
+        for bad in [
+            &[0x0958, 0x0959][..],
+            &[0x0958, 0x093c, 0x094d, 0x0924][..],
+            &[0x0958, 0x094d, 0x0924][..],
+            &[0x0915, 0x093c, 0x094d, 0x0924][..],
+            &[0x0958, 0x093c, 0x094d, 0x0959][..],
+            &[0x0958, 0x094d, 0x093c, 0x0959][..],
+        ] {
+            assert!(!indic_canonical_nukta_conjunct(bad));
+        }
+    }
+
+    #[test]
+    fn indic_trailing_nukta_pattern_accepts_precomposed_and_decomposed_forms() {
+        assert!(indic_trailing_nukta_conjunct(&[0x0915, 0x094d, 0x0958]));
+        assert!(indic_trailing_nukta_conjunct(&[
+            0x0915, 0x094d, 0x0915, 0x093c
+        ]));
+        assert!(indic_trailing_nukta_conjunct(&[0x0939, 0x094d, 0x095f]));
+        assert!(indic_trailing_nukta_conjunct(&[
+            0x0939, 0x094d, 0x092f, 0x093c
+        ]));
+        for bad in [
+            &[0x0915, 0x0958, 0x094d][..],
+            &[0x0915, 0x094d, 0x0958, 0x093c][..],
+            &[0x0915, 0x094d, 0x093a][..],
+            &[0x0914, 0x094d, 0x0958][..],
+        ] {
+            assert!(!indic_trailing_nukta_conjunct(bad));
         }
     }
 }

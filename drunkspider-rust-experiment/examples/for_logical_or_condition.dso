@@ -1,0 +1,10 @@
+[☕ = 2]
+function nextCheck() returns
+[function start]→[web calls = calls + 1]→[return calls]
+function enabled() returns
+[function start]→[web enabledCalls = enabledCalls + 1]→[return false]
+[start]→[web calls = 0]→[web enabledCalls = 0]→[for (i = 0; (nextCheck() < 3) || (enabled()); i = i + 1)]─[true]→[chirp(i)]→[continue]
+                                                                                       │
+                                                                                       [false]
+                                                                                       ↓
+                                                                                       [chirp(calls)]→[chirp(enabledCalls)]→[end]

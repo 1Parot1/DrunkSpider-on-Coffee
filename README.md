@@ -27,7 +27,11 @@ python3 drunkspider.py --version
 ただし、`--` より後の `--version` は位置引数として扱われ、ソースファイル名にも使えます。
 
 配布物の通常モード（`legacy`）を別ディレクトリへ展開したコピーで確認するには、
-次を実行します。
+リポジトリのルートでRust実行ファイルをreleaseビルドしてから実行します。
+
+```sh
+cargo build --release --locked --manifest-path drunkspider-rust-experiment/Cargo.toml
+```
 
 ```sh
 python3 scripts/verify_offline.py \
@@ -75,7 +79,7 @@ v0.2.0既存配布物の機能ではありません。
 プログラムを安全に実行するためのサンドボックスではありません。
 
 - [導入・使い方・制約・試用手順](drunkspider-prototype/README.md)
-- [Rust実行器の実験](drunkspider-rust-experiment/README.md)（Cargoパッケージ版0.2.0、Python版とは別）
+- [Rust実行器の実験](drunkspider-rust-experiment/README.md)（Cargoパッケージ版0.4.0候補、Python版とは別。関数機能は `--experimental-functions` で試用）
 - [Rust CLI v0.2.0のGitHub Release](https://github.com/1Parot1/DrunkSpider-on-Coffee/releases/tag/v0.2.0)
 - [変更履歴](CHANGELOG.md)
 - [試用のお願い・返信ひな形](試用のお願い.md)（新しい試用用ZIPに同梱。以前のZIPには含まれません）
@@ -83,7 +87,8 @@ v0.2.0既存配布物の機能ではありません。
 ## タグ付き配布物の作成と検証
 
 ソース・バイナリアーカイブは、固定したGitタグがHEADを指し、作業ツリーに変更がない状態から作ります。
-Rust 1.100.1は同梱の `rust-toolchain.toml` で固定します。Python 3・Git・Cargo・GNU binutils
+Rust 1.100.1は同梱の `rust-toolchain.toml` で固定します。Python 3（同じ環境に
+`graphemeu==0.11.0` をインストール済み）・Git・Cargo・GNU binutils
 （`readelf`）が必要です。タグ・Cargoのバージョン・変更履歴・`RELEASE_NOTES_vX.Y.Z.md` の版を揃えてください。
 
 ```sh
@@ -116,10 +121,14 @@ Python実装・Rustのテスト、共通互換テストを実行します。
 Python CLI v0.1のREADMEにある作者以外による試用は任意のフォローアップであり、
 仕様書で外部試用期間を設けないとしているv0.2の公開条件ではありません。
 
-GitHubリポジトリは公開済みですが、このv0.2準備コピーはまだ公開ブランチに
-反映されていません（2026-12-06確認）。公開側はCLI v0.1準備版の状態です。
-リポジトリの公開と、正式リリースの確定は別です。v0.2の正式な配布物の確認は
-今後の課題です。作者以外による試用は任意のv0.1フォローアップです。
+Rust CLI v0.2.0はGitHub Releaseで公開済みです。v0.3.0も
+[GitHub Releaseで公開済みです](https://github.com/1Parot1/DrunkSpider-on-Coffee/releases/tag/v0.3.0)。
+タグから作成したソース・バイナリアーカイブは、2026-12-21にLinux x86_64・
+CPython 3.14.4・Rust 1.100.1・glibc 2.43の環境で検証とSHA-256照合に成功しました。
+共通互換ケース220件も全件成功しています。この結果は検証環境での確認に限られます。
+現在の作業ツリーはv0.4.0候補で、v0.4.0のタグ・配布アーカイブ検証・公開は未実施です。
+リポジトリの公開、タグ付き候補の検証、正式な配布物の公開はそれぞれ別です。
+作者以外による試用は任意のv0.1フォローアップです。
 
 配布バイナリ検証では、展開物内の `display-spider.dso` の内容、`check`、`run`、
 および同梱Unicode 18.0.0データを使った `display` の `check` / `run` を照合します。

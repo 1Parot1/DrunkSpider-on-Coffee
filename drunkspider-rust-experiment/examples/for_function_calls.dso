@@ -1,0 +1,8 @@
+[☕ = 1]
+function next() returns
+[function start]→[web calls = calls + 1]→[return calls]
+[start]→[web calls = 0]→[for (index = next() + 1; index <= 2; index = next() + 1)]─[true]→[chirp(index)]→[continue]
+                        │
+                        [false]
+                        ↓
+                        [chirp(calls)]→[end]

@@ -1,0 +1,27 @@
+[☕ = 0]
+function echo(value) returns
+[function start]→[return value]
+
+function relay(value) returns
+[function start]→[return echo(echo(value))]
+
+function bump() returns
+[function start]→[web count = web count + 1]→[return web count]
+
+function total(first, second) returns
+[function start]→[return first + second]
+
+function phrase() returns
+[function start]→[return " ready "]
+
+function word() returns
+[function start]→[return "ready"]
+
+function is_42(value) returns
+[function start]→[return value == 42]
+
+[start]→[if(is_42(echo(echo(42))))]─[true]→[count = 0]→[answer = relay(echo(echo(42)))]→[chirp(answer)]→[chirp(total(bump() + bump(), 0))]→[chirp(count)]→[chirp(echo(echo(42)) == 42)]→[chirp("ready")]→[chirp(echo(length(trim(phrase()))))]→[chirp(echo(containsText(" ready ", word())))]→[chirp(echo(startsWith(toString(bump()) + toString(bump()), "34")))]→[chirp(count)]→[end]
+        │
+        [false]
+        ↓
+        [end]

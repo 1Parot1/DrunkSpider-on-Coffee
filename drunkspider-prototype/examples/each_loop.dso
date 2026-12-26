@@ -1,0 +1,8 @@
+[☕ = 2]
+                                             ┌─────────────────────────────────────────────────────────────────────┐
+                                             ↓                                                                     │
+[start]→[web item = 99]→[web items = [1, 2]]→[each item in items]─[true]→[push(items, 3)]→[chirp(item)]→[dummy = 0]┘
+                                             │
+                                             [false]
+                                             ↓
+                                             [chirp(item)]→[end]

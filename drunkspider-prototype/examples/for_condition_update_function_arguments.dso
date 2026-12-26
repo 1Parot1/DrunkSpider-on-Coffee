@@ -1,0 +1,10 @@
+[☕ = 2]
+function keepGoing(value) returns
+[function start]→[web checks = checks + 1]→[return value < 2]
+function advance(value) returns
+[function start]→[web updates = updates + 1]→[return value + 1]
+[start]→[web checks = 0]→[web updates = 0]→[for (i = 0; keepGoing(i); i = advance(i))]─[true]→[chirp(i)]→[continue]
+                                              │
+                                              [false]
+                                              ↓
+                                              [chirp(checks)]→[chirp(updates)]→[end]

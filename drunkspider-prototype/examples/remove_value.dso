@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[items = split("a,a,b", ",")]→[alias = items]→[removeValue(alias, "a")]→[chirp(items)]→[nested = split("nested", ",")]→[push(items, nested)]→[target = copyList(nested)]→[chirp(items)]→[removeValue(items, target)]→[chirp(alias)]→[cyclic = split("", "")]→[push(cyclic, cyclic)]→[cyclicTarget = split("", "")]→[push(cyclicTarget, cyclicTarget)]→[push(items, cyclic)]→[removeValue(items, cyclicTarget)]→[chirp(items)]→[removeValue(items, "a")]→[chirp(items)]→[end]

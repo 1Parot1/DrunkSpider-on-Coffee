@@ -1,0 +1,6 @@
+[☕ = 2]
+[start]→[for (i = 4; i < 10; i = i + 1)]─[true]→[web result = i]→[break]
+         │
+         [false]
+         ↓
+         [chirp(result)]→[end]

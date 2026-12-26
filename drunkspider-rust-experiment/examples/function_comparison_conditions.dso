@@ -1,0 +1,9 @@
+[☕ = 0]
+function score() returns
+[function start]→[return 4]
+
+[start]→[if((score() > 3))]─[true]→[chirp("above threshold")]→[end]
+        │
+        [false]
+        ↓
+        [chirp("at or below threshold")]→[end]

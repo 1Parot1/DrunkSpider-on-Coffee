@@ -1,0 +1,6 @@
+[☕ = 0]
+function greet()
+[function start]→[chirp("hello")]→[return]
+function signoff()
+[function start]→[chirp("goodbye")]→[end]
+[start]→[greet()]→[greet()]→[signoff()]→[chirp("after")]→[end]

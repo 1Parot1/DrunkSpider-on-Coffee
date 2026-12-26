@@ -1,0 +1,5 @@
+[☕ = 0]
+function clean(text) returns
+[function start]→[return trim(text)]
+
+[start]→[source = "\u{2003} coffee \u{3000}"]→[chirp(trim(source))]→[chirp(clean("  tea  "))]→[chirp(trim("\u{200B} x \u{200B}"))]→[chirp(trim(" e\u{301}\u{1F577}\u{FE0F} "))]→[trim("discarded")]→[end]

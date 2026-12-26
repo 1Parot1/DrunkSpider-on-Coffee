@@ -1,0 +1,33 @@
+{
+  "id": "coordinate-display-non-rgi-zwj-after-escaped-feff-prefix-no-source-context-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/non-rgi-zwj-after-escaped-feff-prefix.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 29
+        }
+      ],
+      "contains": [
+        "U+1F577 U+200D U+1F577"
+      ],
+      "not_contains": [
+        "U+FEFF",
+        "U+1F577 U+200D U+1F577 U+FEFF",
+        "  2 | ",
+        ">>",
+        "source context omitted"
+      ]
+    }
+  }
+}

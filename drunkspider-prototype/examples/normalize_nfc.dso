@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[source = "e\u{301}"]→[normalized = normalizeNFC(source)]→[chirp(normalized)]→[chirp(length(source))]→[chirp(length(normalized))]→[chirp(normalizeNFC("A\u{30A}"))]→[chirp(normalizeNFC("\u{1100}\u{1161}"))]→[chirp(normalizeNFC("A\u{315}\u{300}"))]→[chirp(normalizeNFC("\u{FB03}"))]→[end]

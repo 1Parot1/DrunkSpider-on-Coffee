@@ -1,11 +1,10 @@
 import os
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from width_subset import UnknownWidth, UnsupportedCluster, WidthData, basic_emoji_singles, emoji_keycaps, indic_conjunct, rgi_flags, rgi_modifiers, rgi_tags, rgi_zwj_sequences
+from width_subset import ClusterWidthError, UnknownWidth, UnsupportedCluster, WidthData, basic_emoji_singles, emoji_keycaps, indic_canonical_nukta_conjunct, indic_conjunct, indic_nukta_conjunct, indic_precomposed_nukta_conjunct, indic_trailing_nukta_conjunct, rgi_flags, rgi_modifiers, rgi_tags, rgi_zwj_sequences
 
 
 class BasicEmojiTests(unittest.TestCase):
@@ -15,11 +14,13 @@ class BasicEmojiTests(unittest.TestCase):
                 (0x0378, 0x0378, "Cn"),
                 (0xE000, 0xE000, "Co"),
                 (0xFDD0, 0xFDD0, "Cn"),
+                (0xFE0E, 0xFE0E, "Mn"),
                 (0xFE0F, 0xFE0F, "Mn"),
             ],
             east_asian=[],
             properties=[
                 (0xFDD0, 0xFDD0, "Noncharacter_Code_Point"),
+                (0xFE0E, 0xFE0E, "Variation_Selector"),
                 (0xFE0F, 0xFE0F, "Variation_Selector"),
             ],
             emoji=[],
@@ -40,14 +41,90 @@ class BasicEmojiTests(unittest.TestCase):
                 data.width(character)
             self.assertEqual(str(raised.exception), expected)
         with self.assertRaises(UnknownWidth) as raised:
+            data.display_segments("\u0378")
+        self.assertEqual(raised.exception.cluster, "\u0378")
+        self.assertEqual(
+            raised.exception.reason,
+            "unassigned code point U+0378",
+        )
+        with self.assertRaises(UnknownWidth) as raised:
             data.width("\u0378\ufe0f")
         self.assertEqual(
             str(raised.exception),
             "unassigned code point U+0378; undefined variation U+0378 U+FE0F",
         )
         with self.assertRaises(UnknownWidth) as raised:
+            data.width("\u0378\ufe0e")
+        self.assertEqual(
+            str(raised.exception),
+            "unassigned code point U+0378; undefined variation U+0378 U+FE0E",
+        )
+        with self.assertRaises(UnknownWidth) as raised:
             data.width("\ufdd0\ufe0f")
         self.assertEqual(str(raised.exception), "noncharacter U+FDD0")
+        with self.assertRaises(UnknownWidth) as raised:
+            data.width("\ufdd0\ufe0e")
+        self.assertEqual(str(raised.exception), "noncharacter U+FDD0")
+        for selector in ("\ufe0e", "\ufe0f"):
+            with self.subTest(selector=f"U+{ord(selector):04X}"), self.assertRaises(
+                UnknownWidth
+            ) as raised:
+                data.width("\ue000" + selector)
+            self.assertEqual(str(raised.exception), "private-use code point U+E000")
+
+    def test_defined_regional_indicator_variation_error_keeps_its_cluster(self):
+        data = WidthData(
+            categories=[
+                (0x1F1E6, 0x1F1FF, "So"),
+                (0xFE0F, 0xFE0F, "Mn"),
+            ],
+            east_asian=[],
+            properties=[],
+            emoji=[],
+            variations={(0x1F1F5, 0xFE0F)},
+            basic_emoji=[],
+            flags={(0x1F1EF, 0x1F1F5)},
+            keycaps=set(),
+            modifiers=set(),
+            tags=set(),
+            rgi_zwj=set(),
+        )
+        with self.assertRaises(UnsupportedCluster) as raised:
+            data.display_segments("🇯🇵\ufe0f")
+        self.assertEqual(raised.exception.cluster, "🇯🇵\ufe0f")
+        self.assertEqual(
+            raised.exception.reason,
+            "defined regional indicator variation not supported",
+        )
+
+    def test_display_segments_wraps_unexpected_width_data_with_cluster(self):
+        data = WidthData(
+            categories=[
+                (0x0041, 0x0041, "Lu"),
+                (0x6F22, 0x6F22, "Lo"),
+            ],
+            east_asian=[
+                (0x0041, 0x0041, "invalid"),
+                (0x6F22, 0x6F22, "W"),
+            ],
+            properties=[],
+            emoji=[],
+            variations=set(),
+            basic_emoji=[],
+            flags=set(),
+            keycaps=set(),
+            modifiers=set(),
+            tags=set(),
+            rgi_zwj=set(),
+        )
+        self.assertEqual(data.width("漢"), 2)
+        with self.assertRaises(ClusterWidthError) as raised:
+            data.display_segments("漢A")
+        self.assertEqual(raised.exception.cluster, "A")
+        self.assertEqual(
+            raised.exception.reason,
+            "unexpected East Asian Width: invalid",
+        )
 
     def test_singles_ignore_multi_codepoint_sequences(self):
         ranges = basic_emoji_singles(
@@ -71,6 +148,58 @@ class BasicEmojiTests(unittest.TestCase):
                        [0x915, 0x94D, 0x200D], [0x915, 0x94D, 0x200D, 0x958]):
             with self.subTest(points=points):
                 self.assertFalse(indic_conjunct(points))
+
+    def test_indic_nukta_pattern_boundaries(self):
+        self.assertTrue(indic_nukta_conjunct([0x0915, 0x093C, 0x094D, 0x0924]))
+        self.assertTrue(indic_nukta_conjunct([0x0939, 0x093C, 0x094D, 0x0915]))
+        for points in ([0x0915, 0x094D, 0x093C, 0x0924],
+                       [0x0915, 0x093C, 0x094D],
+                       [0x0914, 0x093C, 0x094D, 0x0924],
+                       [0x0915, 0x093C, 0x094D, 0x093A],
+                       [0x0915, 0x093C, 0x093C, 0x094D, 0x0924]):
+            with self.subTest(points=points):
+                self.assertFalse(indic_nukta_conjunct(points))
+
+    def test_indic_precomposed_nukta_pattern_boundaries(self):
+        self.assertTrue(indic_precomposed_nukta_conjunct([0x0958, 0x094D, 0x0924]))
+        self.assertTrue(indic_precomposed_nukta_conjunct([0x095F, 0x094D, 0x0939]))
+        for points in ([0x0915, 0x094D, 0x0924],
+                       [0x0958, 0x093C, 0x094D, 0x0924],
+                       [0x0958, 0x094D, 0x093A],
+                       [0x0958, 0x094D]):
+            with self.subTest(points=points):
+                self.assertFalse(indic_precomposed_nukta_conjunct(points))
+
+    def test_indic_canonical_nukta_pattern_boundaries(self):
+        mappings = (
+            (0x0958, 0x0915), (0x0959, 0x0916), (0x095A, 0x0917), (0x095B, 0x091C),
+            (0x095C, 0x0921), (0x095D, 0x0922), (0x095E, 0x092B), (0x095F, 0x092F),
+        )
+        for precomposed_left, decomposed_left in mappings:
+            for precomposed_right, decomposed_right in mappings:
+                for left in ([precomposed_left], [decomposed_left, 0x093C]):
+                    for right in ([precomposed_right], [decomposed_right, 0x093C]):
+                        points = left + [0x094D] + right
+                        with self.subTest(points=points):
+                            self.assertTrue(indic_canonical_nukta_conjunct(points))
+        for points in ([0x0958, 0x0959],
+                       [0x0958, 0x093C, 0x094D, 0x0924],
+                       [0x0958, 0x094D, 0x0924],
+                       [0x0915, 0x093C, 0x094D, 0x0924],
+                       [0x0958, 0x093C, 0x094D, 0x0959],
+                       [0x0958, 0x094D, 0x093C, 0x0959]):
+            with self.subTest(points=points):
+                self.assertFalse(indic_canonical_nukta_conjunct(points))
+
+    def test_indic_trailing_nukta_pattern_boundaries(self):
+        self.assertTrue(indic_trailing_nukta_conjunct([0x0915, 0x094D, 0x0958]))
+        self.assertTrue(indic_trailing_nukta_conjunct([0x0915, 0x094D, 0x0915, 0x093C]))
+        for points in ([0x0915, 0x0958, 0x094D],
+                       [0x0915, 0x094D, 0x0958, 0x093C],
+                       [0x0915, 0x094D, 0x093A],
+                       [0x0914, 0x094D, 0x0958]):
+            with self.subTest(points=points):
+                self.assertFalse(indic_trailing_nukta_conjunct(points))
 
     def test_zwj_parser_rejects_bad_or_duplicate_sequences(self):
         record = "1F469 200D 1F4BB ; RGI_Emoji_ZWJ_Sequence ; woman technologist\n"
@@ -140,6 +269,7 @@ class WidthSubsetTests(unittest.TestCase):
         cases = {
             "A": 1, "A\u0301": 1, "A\u0301\u0308": 1,
             "漢": 2, "漢\u0301": 2, "→": 1,
+            "\u0915": 1, "\u0966": 1, "\u060c": 1, "\u00a0": 1,
             "©": 1, "©\ufe0e": 1, "©\ufe0f": 2,
             "🕷": 1, "🕷\ufe0e": 1, "🕷\ufe0f": 2,
             "🕷\ufe0f\u0301": 2, "☕": 2, "☕\ufe0e": 2, "☕\ufe0f": 2, "🛙": 2,
@@ -163,7 +293,7 @@ class WidthSubsetTests(unittest.TestCase):
                 self.data.width(text)
 
     def test_out_of_scope_is_not_guessed(self):
-        for text in ("", "AB", "\u0301", "A🏽", "🏽", "👍🏽🏽",
+        for text in ("", "AB", "\u0301", "\u094d", "\u200b", "A🏽", "🏽", "👍🏽🏽",
                      "👩\u200d🕷", "👩\u200d🕷\u0308",
                      "👍🏽\ufe0f", "👍🏽\u0308\ufe0f", "👍🏽\ufe0f\u0308",
                      "👩\u200d💻\u180b", "👩\u200d💻\U000e0100",
@@ -171,16 +301,30 @@ class WidthSubsetTests(unittest.TestCase):
                      "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e007a\U000e007f",
                      "🇯🇵\u180b", "🇯🇵\ufe00", "🇯🇵\U000e0100",
                      "🇯🇵\u0308\ufe0f", "🇯🇵\ufe0f\u0308", "🇯🇵\ufe0f\ufe0f",
-                     "क्\u0958", "क\u200c", "क्\u200c\u0301",
+                     "क\u200c", "क्\u200c\u0301",
                      "A\u180b", "A\u180f", "©\ufe0f\u180b", "1\ufe0f\u20e3\u180b",
                      "A\ufe00", "A\U000e0100", "A\u0301\ufe0f"):
             with self.subTest(text=text), self.assertRaises(UnsupportedCluster):
                 self.data.width(text)
 
-    def test_defined_regional_indicator_variation_is_not_guessed(self):
-        data = replace(self.data, variations=self.data.variations | {(0x1F1F5, 0xFE0F)})
-        with self.assertRaises(UnsupportedCluster):
-            data.width("🇯🇵\ufe0f")
+    def test_regional_indicator_variation_reasons_are_ordered(self):
+        examples = (
+            ("🇦\ufe0f", "single regional indicator; undefined variation U+1F1E6 U+FE0F"),
+            ("🇦🇦\ufe0f", "non-RGI flag; undefined variation U+1F1E6 U+FE0F"),
+            ("🇯🇵\ufe0f", "undefined variation U+1F1F5 U+FE0F"),
+        )
+        for text, expected in examples:
+            with self.subTest(text=text), self.assertRaises(UnknownWidth) as raised:
+                self.data.width(text)
+            self.assertEqual(str(raised.exception), expected)
+
+    def test_regional_indicator_mark_and_variation_mixes_are_unsupported(self):
+        for indicator in ("🇦", "🇦🇦", "🇯🇵"):
+            for mark in ("\u0308", "\u093e", "\u20dd"):
+                for selector in ("\ufe0e", "\ufe0f"):
+                    for text in (indicator + mark + selector, indicator + selector + mark):
+                        with self.subTest(text=text), self.assertRaises(UnsupportedCluster):
+                            self.data.width(text)
 
     def test_data_errors_are_explicit(self):
         directory = Path(os.environ["DS_UNICODE_DATA"])

@@ -1,0 +1,8 @@
+[☕ = 0]
+function step() returns
+[function start]→[web count = count + 1]→[return count]
+function offset() returns
+[function start]→[local result = step() + 10]→[trim(toString(step()))]→[chirp(toString(step()) + "!")]→[return result]
+function converted() returns
+[function start]→[return toNumber(toString(step())) + 1]
+[start]→[web count = 0]→[sum = step() + step()]→[chirp(sum)]→[chirp(toString(step()) + toString(step()))]→[chirp(toString(step()) + "!")]→[chirp(length(toString(step())))]→[trim(toString(step()))]→[web answer = toNumber(toString(step()))]→[chirp(answer)]→[chirp(offset())]→[chirp(converted())]→[chirp(step() + 1)]→[chirp(count)]→[end]

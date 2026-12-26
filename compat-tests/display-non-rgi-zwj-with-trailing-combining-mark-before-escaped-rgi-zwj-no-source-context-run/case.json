@@ -1,0 +1,35 @@
+{
+  "id": "coordinate-display-non-rgi-zwj-with-trailing-combining-mark-before-escaped-rgi-zwj-no-source-context-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/non-rgi-zwj-with-trailing-combining-mark-before-escaped-rgi-zwj.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": [
+        "U+1F577 U+200D U+1F577 U+0301"
+      ],
+      "not_contains": [
+        "U+1F469",
+        "U+1F4BB",
+        "U+1F577 U+200D U+1F577 U+0301 U+1F469",
+        "U+1F577 U+200D U+1F577 U+0301 U+1F4BB",
+        "  2 | ",
+        ">>",
+        "source context omitted"
+      ]
+    }
+  }
+}

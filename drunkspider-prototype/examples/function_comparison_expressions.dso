@@ -1,0 +1,12 @@
+[☕ = 0]
+function step() returns
+[function start]→[web count = count + 1]→[return count]
+function comparison() returns
+[function start]→[return step() + 1 < 7]
+function conditional() returns
+[function start]→[if(step() + 1 == 9)]─[true]→[return true]
+                 │
+                 [false]
+                 ↓
+                 [return false]
+[start]→[web count = 0]→[chirp(0 < step() + step() < step() + 2)]→[chirp(10 < step() + 1 < step() + 2)]→[matched = 0 < step() + 1 < 7]→[chirp(matched)]→[chirp(comparison())]→[chirp(length(toString(step())) == 1)]→[chirp(count)]→[chirp(conditional())]→[chirp(count)]→[end]

@@ -1,0 +1,6 @@
+[☕ = 3]
+[start]→[web items = [1, 2, 3]]→[each item in items]─[true]→[chirp(item)]→[continue]
+                                    │
+                                    [false]
+                                    ↓
+                                    [end]

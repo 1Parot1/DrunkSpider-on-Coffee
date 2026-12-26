@@ -1,0 +1,10 @@
+[☕ = 0]
+[start]→[if (false)]─[true]→[chirp("first")]→[end]
+        │
+        [false]
+        ↓
+[else if (true)]─[true]→[chirp("second")]→[end]
+│
+[false]
+↓
+[else]→[chirp("fallback")]→[end]

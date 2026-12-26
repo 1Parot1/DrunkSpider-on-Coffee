@@ -1,0 +1,31 @@
+{
+  "id": "coordinate-display-unassigned-before-rgi-zwj-suffix-no-source-context-check",
+  "command": ["check"],
+  "source": "../display-coordinate-fixtures/unassigned-before-rgi-zwj-suffix.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": ["unassigned code point U+0378", "U+0378"],
+      "not_contains": [
+        "U+1F469",
+        "U+1F4BB",
+        "  2 | ",
+        ">>",
+        "source context omitted"
+      ]
+    }
+  }
+}

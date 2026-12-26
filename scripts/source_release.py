@@ -61,6 +61,7 @@ INCLUDED_FILES = {
     "drunkspider-prototype/drunkspider.py",
     "drunkspider-prototype/test_drunkspider.py",
     "drunkspider-prototype/LICENSE",
+    "drunkspider-prototype/requirements-experimental-functions.txt",
     "drunkspider-rust-experiment/Cargo.lock",
     "drunkspider-rust-experiment/Cargo.toml",
     "drunkspider-rust-experiment/README.md",

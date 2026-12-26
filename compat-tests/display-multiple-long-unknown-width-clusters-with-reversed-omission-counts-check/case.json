@@ -1,0 +1,41 @@
+{
+  "id": "coordinate-display-multiple-long-unknown-width-clusters-with-reversed-omission-counts-check",
+  "command": ["check"],
+  "source": "../display-coordinate-fixtures/multiple-long-unknown-width-clusters-with-reversed-omission-counts.dso",
+  "args": ["--coordinate-mode", "display"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        },
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 3,
+          "column": 9
+        }
+      ],
+      "contains": [
+        "single regional indicator",
+        "U+1F1E6 U+0308 U+093E U+20DD U+0308 U+093E U+20DD U+0308 U+093E U+20DD U+0308 U+093E U+20DD U+0308 U+093E U+20DD ... (+3 more)",
+        "U+1F1E6 U+0308 U+093E U+20DD U+0308 U+093E U+20DD U+0308 U+093E U+20DD U+0308 U+093E U+20DD U+0308 U+093E U+20DD ... (+1 more)"
+      ],
+      "not_contains": [
+        "U+0031",
+        "U+FE0F",
+        "U+20E3",
+        "(+2 more)",
+        "(+4 more)"
+      ]
+    }
+  }
+}

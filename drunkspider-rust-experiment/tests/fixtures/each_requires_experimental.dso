@@ -1,0 +1,6 @@
+[☕ = 1]
+[start]→[each item in items]─[true]→[break]
+        │
+        [false]
+        ↓
+        [end]

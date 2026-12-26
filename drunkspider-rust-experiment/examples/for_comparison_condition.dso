@@ -1,0 +1,10 @@
+[☕ = 2]
+function nextCheck() returns
+[function start]→[web calls = calls + 1]→[return calls]
+function secondCheck() returns
+[function start]→[web skipped = skipped + 1]→[return 4]
+[start]→[web calls = 0]→[web skipped = 0]→[for (i = 0; nextCheck() < 3 < secondCheck(); i = i + 1)]─[true]→[chirp(i)]→[continue]
+                                                                                     │
+                                                                                     [false]
+                                                                                     ↓
+                                                                                     [chirp(calls)]→[chirp(skipped)]→[end]

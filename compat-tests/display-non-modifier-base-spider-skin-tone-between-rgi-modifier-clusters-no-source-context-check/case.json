@@ -1,0 +1,31 @@
+{
+  "id": "coordinate-display-non-modifier-base-spider-skin-tone-between-rgi-modifier-clusters-no-source-context-check",
+  "command": ["check"],
+  "source": "../display-coordinate-fixtures/non-modifier-base-spider-skin-tone-between-rgi-modifier-clusters.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": ["U+1F577 U+1F3FD"],
+      "not_contains": [
+        "U+1F469",
+        "U+1F4BB",
+        "  2 | ",
+        ">>",
+        "source context omitted"
+      ]
+    }
+  }
+}

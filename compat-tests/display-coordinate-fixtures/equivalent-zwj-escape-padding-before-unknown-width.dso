@@ -1,0 +1,4 @@
+[☕ = 0]
+[start]→[chirp("\u{200D}")]→[chirp("🕷‍🕷")]→[end]
+[start]→[chirp("\u{0200d}")]→[chirp("🕷‍🕷")]→[end]
+[start]→[chirp("\u{00200D}")]→[chirp("🕷‍🕷")]→[end]

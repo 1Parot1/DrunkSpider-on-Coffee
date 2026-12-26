@@ -128,7 +128,6 @@ pub fn many_branches_source_with_exit(
 
 pub const INVALID_MAP_CHARACTERS: &[(char, &str)] = &[
     ('@', "'@'"),
-    ('\'', "\"'\""),
     ('\\', "'\\\\'"),
     ('🕷', "'🕷'"),
     ('\u{00a0}', "'\\xa0'"),

@@ -1,0 +1,5 @@
+[☕ = 0]
+function as_number(value) returns
+[function start]→[return toNumber(value)]
+
+[start]→[chirp(toNumber("-42"))]→[chirp(toNumber("+0"))]→[chirp(toNumber(42))]→[chirp(canConvertToNumber("-42"))]→[chirp(canConvertToNumber("042"))]→[chirp(canConvertToNumber(true))]→[number = toNumber("-42")]→[sum = number + 50]→[chirp(sum)]→[negative_sum = number + toNumber("-8")]→[chirp(negative_sum)]→[positive_sum = toNumber("+42") + toNumber("+8")]→[chirp(positive_sum)]→[chirp(as_number("-7"))]→[chirp(toNumber("1234567890123456789012345678901234"))]→[chirp(toNumber("-0"))]→[end]

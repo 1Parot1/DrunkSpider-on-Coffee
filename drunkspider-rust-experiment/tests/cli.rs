@@ -13,6 +13,106 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn rust_fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+#[test]
+fn loop_controls_run_for_each_loop_kind_and_nest_to_the_innermost_loop() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for (name, expected) in [
+        ("break_while.dso", "1\n"),
+        ("break_for.dso", "4\n"),
+        ("break_each.dso", "1\n"),
+        ("continue_while.dso", "0\n1\n2\n"),
+        ("continue_for.dso", "0\n1\n2\n"),
+        ("continue_each.dso", "1\n2\n3\n"),
+        ("break_nested.dso", "inner-exit\n"),
+        ("continue_nested.dso", "inner\ninner\ninner-exit\n"),
+        ("function_break_inside_loop.dso", "7\n"),
+        ("function_continue_inside_loop.dso", "0\n1\n2\n"),
+    ] {
+        let output = Command::new(binary)
+            .arg("run")
+            .arg(rust_fixture(name))
+            .arg("--experimental-functions")
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, expected.as_bytes(), "{name}");
+        assert!(output.stderr.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn loop_controls_reject_out_of_loop_use_in_each_map_scope() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for (name, keyword) in [
+        ("break_outside_loop.dso", "break"),
+        ("continue_outside_loop.dso", "continue"),
+        ("function_break_outside_loop.dso", "break"),
+    ] {
+        let output = Command::new(binary)
+            .arg("check")
+            .arg(rust_fixture(name))
+            .arg("--experimental-functions")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{name}");
+        assert!(output.stdout.is_empty(), "{name}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(&format!("{keyword} is only valid inside a loop")),
+            "{name}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn loop_controls_run_by_default_while_each_remains_experimental() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for (name, expected) in [
+        ("break_while.dso", "1\n"),
+        ("break_for.dso", "4\n"),
+        ("continue_while.dso", "0\n1\n2\n"),
+        ("continue_for.dso", "0\n1\n2\n"),
+    ] {
+        let output = Command::new(binary)
+            .arg("run")
+            .arg(rust_fixture(name))
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, expected.as_bytes(), "{name}");
+        assert!(output.stderr.is_empty(), "{name}");
+    }
+
+    let each = Command::new(binary)
+        .arg("check")
+        .arg(rust_fixture("each_requires_experimental.dso"))
+        .output()
+        .unwrap();
+    assert_eq!(each.status.code(), Some(2));
+    assert!(each.stdout.is_empty());
+    assert!(
+        String::from_utf8(each.stderr)
+            .unwrap()
+            .contains("each requires --experimental-functions")
+    );
+}
+
 fn legacy_view(value: String) -> String {
     let mut output = String::new();
     let mut index = 0;
@@ -159,6 +259,44 @@ fn future_module_declarations_are_explicitly_rejected() {
 }
 
 #[test]
+fn experimental_logical_conditions_use_precedence_and_require_the_flag() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("examples")
+        .join("logical_conditions.dso");
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for command in ["check", "run"] {
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(&path)
+            .arg("--experimental-functions")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty());
+        assert_eq!(
+            output.stdout,
+            if command == "run" {
+                "false\ntrue\ntrue\n販売できるよ！\n".as_bytes()
+            } else {
+                b""
+            }
+        );
+    }
+
+    let output = Command::new(binary)
+        .arg("check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("unsupported if condition")
+    );
+}
+
+#[test]
 fn map_command_previews_source_and_box_connections() {
     let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
     let output = Command::new(binary)
@@ -282,6 +420,80 @@ fn coordinate_mode_defaults_to_legacy_and_validates_cli_values() {
 }
 
 #[test]
+fn map_includes_implicit_break_and_continue_targets() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for (name, expected_lines) in [
+        (
+            "break_for.dso",
+            [
+                "#4 [break] (2:66) from: #3 | next: #5",
+                "#5 [chirp(result)] (6:10) from: #2, #4 | next: #6",
+            ],
+        ),
+        (
+            "continue_for.dso",
+            [
+                "#2 [for (i = 0; i < 3; i = i + 1)] (2:9) from: #1, #4 | next: true: #3, false: #5",
+                "#4 [continue] (2:59) from: #3 | next: #2",
+            ],
+        ),
+    ] {
+        let output = Command::new(binary)
+            .arg("map")
+            .arg(rust_fixture(name))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert!(output.stderr.is_empty(), "{name}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        for expected in expected_lines {
+            assert!(stdout.contains(expected), "{name}: {stdout}");
+        }
+    }
+}
+
+#[test]
+fn else_if_example_runs_with_else_fallback() {
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../drunkspider-prototype/examples/else_if.dso");
+    for (command, expected_stdout) in [("check", b"".as_slice()), ("run", b"second\n".as_slice())] {
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(&sample)
+            .env_remove("DRUNKSPIDER_UNICODE_DATA")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+        assert_eq!(output.stdout, expected_stdout);
+        assert!(output.stderr.is_empty());
+    }
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let fallback = std::env::temp_dir().join(format!(
+        "drunkspider-else-fallback-{}-{unique}.dso",
+        std::process::id()
+    ));
+    let source = std::fs::read_to_string(&sample)
+        .unwrap()
+        .replace("[else if (true)]", "[else if (false)]");
+    std::fs::write(&fallback, source).unwrap();
+    let output = Command::new(binary)
+        .arg("run")
+        .arg(&fallback)
+        .env_remove("DRUNKSPIDER_UNICODE_DATA")
+        .output()
+        .unwrap();
+    std::fs::remove_file(&fallback).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"fallback\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn display_mode_uses_bundled_unicode_data_without_environment_override() {
     let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
     let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -299,6 +511,110 @@ fn display_mode_uses_bundled_unicode_data_without_environment_override() {
         assert_eq!(output.stdout, expected_stdout);
         assert!(output.stderr.is_empty());
     }
+}
+
+#[test]
+fn display_cli_reports_coordinates_with_bom_and_crlf() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-display-bom-crlf-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("bom-crlf.dso");
+    let source = "\u{feff}[☕ = 0]\r\n[start]→\u{fe0f}[chirp(\"ok\")]→[end]\r\n";
+    std::fs::write(&path, source).unwrap();
+
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for command in ["check", "run"] {
+        for no_source_context in [false, true] {
+            let mut process = Command::new(binary);
+            process.args([
+                command,
+                path.to_str().unwrap(),
+                "--coordinate-mode",
+                "display",
+            ]);
+            if no_source_context {
+                process.arg("--no-source-context");
+            }
+            let output = process
+                .env_remove("DRUNKSPIDER_UNICODE_DATA")
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{command}, no_source_context={no_source_context}: {stderr}"
+            );
+            assert!(output.stdout.is_empty(), "{command}");
+            assert!(
+                stderr.contains(":2:8: error:"),
+                "{command}, no_source_context={no_source_context}: {stderr}"
+            );
+            assert!(
+                stderr.contains("display column 8"),
+                "{command}, no_source_context={no_source_context}: {stderr}"
+            );
+            assert!(
+                stderr.contains("undefined variation U+2192 U+FE0F"),
+                "{command}, no_source_context={no_source_context}: {stderr}"
+            );
+            if no_source_context {
+                assert!(!stderr.contains("  2 | "), "{command}: {stderr}");
+                assert!(!stderr.contains(">>"), "{command}: {stderr}");
+                assert!(
+                    !stderr.contains("source context omitted"),
+                    "{command}: {stderr}"
+                );
+            }
+        }
+    }
+
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn display_cli_handles_long_indic_conjunct() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-long-indic-conjunct-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("source.dso");
+    let conjunct = format!("{}क", "क्".repeat(16_383));
+    std::fs::write(
+        &path,
+        format!("[☕ = 0]\n[start]→[chirp(\"{conjunct}\")]→[end]\n"),
+    )
+    .unwrap();
+
+    let binary = env!("CARGO_BIN_EXE_drunkspider-rust-experiment");
+    for (command, expected_stdout) in [("check", String::new()), ("run", format!("{conjunct}\n"))] {
+        let output = Command::new(binary)
+            .arg(command)
+            .arg(&path)
+            .arg("--coordinate-mode")
+            .arg("display")
+            .env_remove("DRUNKSPIDER_UNICODE_DATA")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+        assert_eq!(output.stdout, expected_stdout.as_bytes());
+        assert!(output.stderr.is_empty());
+    }
+
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(directory).unwrap();
 }
 
 #[test]
@@ -936,7 +1252,7 @@ fn display_unknown_width_does_not_guess_later_continuation_cells() {
                 "{command}: {stderr}"
             );
             assert!(
-                stderr.contains("U+1F3F4 U+E0067 U+E0062 U+6F22"),
+                stderr.contains("U+1F3F4 U+E0067 U+E0062"),
                 "{command}: {stderr}"
             );
             assert!(!stderr.contains("continuation cell"), "{command}: {stderr}");
@@ -2013,7 +2329,26 @@ fn missing_final_newline_is_accepted_and_eof_diagnostics_match() {
                 );
                 if source.contains("[start]→[") {
                     let source_line = source.lines().nth(1).unwrap();
-                    let column = source_line.chars().count() + 1;
+                    let (column, marked) = if let Some(quote_index) = source_line.find('"') {
+                        (
+                            source_line[..quote_index].chars().count() + 1,
+                            format!(
+                                "{}>>\"<<{}",
+                                &source_line[..quote_index],
+                                &source_line[quote_index + 1..]
+                            ),
+                        )
+                    } else {
+                        let bracket_index = source_line.rfind('[').unwrap();
+                        (
+                            source_line[..bracket_index].chars().count() + 1,
+                            format!(
+                                "{}>>[<<{}",
+                                &source_line[..bracket_index],
+                                &source_line[bracket_index + 1..]
+                            ),
+                        )
+                    };
                     assert!(
                         stderr.contains(&format!(":2:{column}: error:")),
                         "{source:?}: {stderr}"
@@ -2035,7 +2370,7 @@ fn missing_final_newline_is_accepted_and_eof_diagnostics_match() {
                                 .next()
                                 .unwrap();
                             assert!(marked.len() <= 512, "{source:?}: {marked:?}");
-                            assert!(marked.contains(">><<"), "{source:?}: {marked:?}");
+                            assert!(marked.contains(">>[<<"), "{source:?}: {marked:?}");
                             assert!(
                                 marked.contains("[truncated: left]"),
                                 "{source:?}: {marked:?}"
@@ -2051,14 +2386,15 @@ fn missing_final_newline_is_accepted_and_eof_diagnostics_match() {
                             assert!(!stderr.contains(">><<"), "{source:?}: {stderr}");
                         } else {
                             assert!(
-                                stderr.contains(&format!("  2 | {source_line}>><<")),
+                                stderr.contains(&format!("  2 | {marked}")),
                                 "{source:?}: {stderr}"
                             );
                         }
                     }
                 } else if source.len() > 512 {
                     let source_line = source.lines().nth(1).unwrap();
-                    let column = source_line.chars().count() + 1;
+                    let bracket_index = source_line.rfind('[').unwrap();
+                    let column = source_line[..bracket_index].chars().count() + 1;
                     assert!(
                         stderr.contains(&format!(":2:{column}: error:")),
                         "{source:?}: {stderr}"
@@ -2075,7 +2411,7 @@ fn missing_final_newline_is_accepted_and_eof_diagnostics_match() {
                             .next()
                             .unwrap();
                         assert!(marked.len() <= 512, "{source:?}: {marked:?}");
-                        assert!(marked.contains(">><<"), "{source:?}: {marked:?}");
+                        assert!(marked.contains(">>[<<"), "{source:?}: {marked:?}");
                         assert!(
                             marked.contains("[truncated: left]"),
                             "{source:?}: {marked:?}"
@@ -2448,7 +2784,55 @@ fn map_character_and_inline_comment_diagnostics_include_exact_location() {
             2,
             15,
             "[start]→[end] >>'<<",
-            "unsupported map character \"'\"",
+            "single quotes are not string delimiters",
+            "Use double quotes for string literals.",
+        ),
+        (
+            "map_unexpected_string_quote.dso",
+            3,
+            32,
+            "[start] → [chirp(\"線\")] → [end] >>\"<<",
+            "string literals must be inside an instruction box",
+            "Move the string literal inside a supported instruction box.",
+        ),
+        (
+            "map_unexpected_close_bracket.dso",
+            3,
+            17,
+            "[start] → [end] >>]<<",
+            "unexpected closing bracket ']'",
+            "Remove the unmatched closing bracket.",
+        ),
+        (
+            "map_unexpected_close_parenthesis.dso",
+            3,
+            17,
+            "[start] → [end] >>)<<",
+            "unexpected closing parenthesis ')'",
+            "Remove the unmatched closing parenthesis.",
+        ),
+        (
+            "map_unexpected_text.dso",
+            3,
+            28,
+            "[start]→[chirp(\"線\")]→[end] >>x<<yz)",
+            "unsupported map text \"xyz\"",
+            "Use instruction boxes, arrows, or supported wire characters; text is not skipped.",
+        ),
+        (
+            "map_unexpected_text_comment.dso",
+            3,
+            28,
+            "[start]→[chirp(\"線\")]→[end] >>x<<yz// comment",
+            "unsupported map text \"xyz\"",
+            "Use instruction boxes, arrows, or supported wire characters; text is not skipped.",
+        ),
+        (
+            "map_unexpected_text_combining.dso",
+            3,
+            29,
+            "[start]→[chirp(\"e\u{301}\")]→[end] >>x<<yz)",
+            "unsupported map text \"xyz\"",
             "Use instruction boxes, arrows, or supported wire characters; text is not skipped.",
         ),
     ] {
@@ -2457,92 +2841,105 @@ fn map_character_and_inline_comment_diagnostics_include_exact_location() {
             "{}:{row}:{column}: error: {message}\n  location: line {row}, column {column} (code-point offset, not display cells)\n  {row} | {marked}\n  hint: {hint}\n",
             path.display()
         );
-        for (command, flags) in [
-            ("check", &[][..]),
-            ("check", &["--strict-unreachable"][..]),
-            ("run", &[][..]),
-            ("run", &["--strict-unreachable"][..]),
-            ("run", &["--spidercam"][..]),
-            ("run", &["--spidercam-step"][..]),
-        ] {
-            let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
-                .arg(command)
-                .arg(&path)
-                .args(flags)
-                .output()
-                .unwrap();
-            assert_eq!(output.status.code(), Some(2), "{name} {command} {flags:?}");
-            assert!(output.stdout.is_empty(), "{name}");
-            assert_eq!(
-                legacy_view(String::from_utf8(output.stderr).unwrap()),
-                expected,
-                "{name}"
-            );
+        for coordinate_mode in ["legacy", "display"] {
+            for (command, flags) in [
+                ("check", &[][..]),
+                ("check", &["--strict-unreachable"][..]),
+                ("run", &[][..]),
+                ("run", &["--strict-unreachable"][..]),
+                ("run", &["--spidercam"][..]),
+                ("run", &["--spidercam-step"][..]),
+            ] {
+                let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
+                    .arg(command)
+                    .arg(&path)
+                    .arg("--coordinate-mode")
+                    .arg(coordinate_mode)
+                    .args(flags)
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    output.status.code(),
+                    Some(2),
+                    "{name} {command} {flags:?} {coordinate_mode}"
+                );
+                assert!(output.stdout.is_empty(), "{name}");
+                assert_eq!(
+                    legacy_view(String::from_utf8(output.stderr).unwrap()),
+                    expected,
+                    "{name} {coordinate_mode}"
+                );
+            }
         }
     }
 }
 
 #[test]
-fn malformed_box_reports_eof_for_incomplete_boxes_and_opener_for_nested_boxes() {
+fn malformed_box_reports_box_quote_and_nested_openers() {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    for (name, column, marked, incomplete_at_eof) in [
+    for (name, column, marked, unclosed_quote) in [
         (
             "box_unclosed.dso",
             22,
             "[start]→[chirp(\"線\")]→>>[<<chirp(0)→[end]",
-            true,
+            false,
         ),
-        (
-            "box_unclosed_quote.dso",
-            9,
-            "[start]→>>[<<chirp(\"not closed)]→[end]",
-            true,
-        ),
+        ("box_unclosed_quote.dso", 0, "", true),
         (
             "box_nested.dso",
-            9,
-            "[start]→>>[<<web x = 1[2]]→[end]",
+            19,
+            "[start]→[web x = 1>>[<<2]]→[end]",
             false,
         ),
     ] {
         let path = base.join(name);
         let source = std::fs::read_to_string(&path).unwrap();
         let source_line = source.lines().nth(1).unwrap();
-        let column = if incomplete_at_eof {
-            source_line.chars().count() + 1
+        let (column, marked) = if unclosed_quote {
+            let quote_byte = source_line.rfind('"').unwrap();
+            let column = source_line[..quote_byte].chars().count() + 1;
+            let marked = format!(
+                "{}>>\"<<{}",
+                &source_line[..quote_byte],
+                &source_line[quote_byte + 1..]
+            );
+            (column, marked)
         } else {
-            column
-        };
-        let marked = if incomplete_at_eof {
-            format!("{source_line}>><<")
-        } else {
-            marked.to_owned()
+            (column, marked.to_owned())
         };
         let expected = format!(
             "{}:2:{column}: error: expected an instruction box\n  location: line 2, column {column} (code-point offset, not display cells)\n  2 | {marked}\n  hint: Check matching brackets and string quotes.\n",
             path.display()
         );
-        for (command, flags) in [
-            ("check", &[][..]),
-            ("check", &["--strict-unreachable"][..]),
-            ("run", &[][..]),
-            ("run", &["--strict-unreachable"][..]),
-            ("run", &["--spidercam"][..]),
-            ("run", &["--spidercam-step"][..]),
-        ] {
-            let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
-                .arg(command)
-                .arg(&path)
-                .args(flags)
-                .output()
-                .unwrap();
-            assert_eq!(output.status.code(), Some(2), "{name}");
-            assert!(output.stdout.is_empty(), "{name}");
-            assert_eq!(
-                legacy_view(String::from_utf8(output.stderr).unwrap()),
-                expected,
-                "{name}"
-            );
+        for coordinate_mode in ["legacy", "display"] {
+            for (command, flags) in [
+                ("check", &[][..]),
+                ("check", &["--strict-unreachable"][..]),
+                ("run", &[][..]),
+                ("run", &["--strict-unreachable"][..]),
+                ("run", &["--spidercam"][..]),
+                ("run", &["--spidercam-step"][..]),
+            ] {
+                let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
+                    .arg(command)
+                    .arg(&path)
+                    .arg("--coordinate-mode")
+                    .arg(coordinate_mode)
+                    .args(flags)
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    output.status.code(),
+                    Some(2),
+                    "{name}, coordinate_mode={coordinate_mode}"
+                );
+                assert!(output.stdout.is_empty(), "{name}");
+                assert_eq!(
+                    legacy_view(String::from_utf8(output.stderr).unwrap()),
+                    expected,
+                    "{name}, coordinate_mode={coordinate_mode}"
+                );
+            }
         }
     }
     let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
@@ -2937,12 +3334,12 @@ fn branch_path_errors_report_python_locations_and_hints() {
         ),
         (
             "[☕ = 0]\n[start]─>>[<<true]→[end]",
-            "exit label must belong to a while or if box",
+            "exit label must belong to a for, each, while, or if box",
             "",
         ),
         (
             "[☕ = 0]\n─>>[<<true]→[end]",
-            "exit label must belong to a while or if box",
+            "exit label must belong to a for, each, while, or if box",
             "",
         ),
         (
@@ -3367,7 +3764,7 @@ fn invalid_string_escapes_report_box_location_and_reason() {
     std::fs::create_dir(&directory).unwrap();
     let path = directory.join("source.dso");
     for (body, message) in [
-        (r#"chirp("\q")"#, r"unsupported escape: \q"),
+        (r#"chirp("漢\q")"#, r"unsupported escape: \q"),
         (r#"chirp("\/")"#, r"unsupported escape: \/"),
         (r#"chirp("\u{}")"#, "invalid Unicode escape"),
         (r#"chirp("\u{1234567}")"#, "invalid Unicode escape"),
@@ -3383,32 +3780,42 @@ fn invalid_string_escapes_report_box_location_and_reason() {
     ] {
         let line = format!("[start]→[chirp(\"線\")]→[{body}]→[end]");
         std::fs::write(&path, format!("[☕ = 0]\n{line}\n")).unwrap();
-        let marked = line.replacen(&format!("[{body}]"), &format!(">>[<<{body}]"), 1);
+        let slash_index = line.find('\\').unwrap();
+        let column = line[..slash_index].chars().count() + 1;
+        let marked = line.replacen('\\', ">>\\<<", 1);
         let expected = format!(
-            "{}:2:22: error: {message}\n  location: line 2, column 22 (code-point offset, not display cells)\n  2 | {marked}\n  hint: Check the box syntax and the prototype's supported instructions.\n",
-            path.display()
+            "{}:2:{column}: error: {message}\n  location: line 2, column {column} (code-point offset, not display cells)\n  2 | {marked}\n  hint: Check the box syntax and the prototype's supported instructions.\n",
+            path.display(),
         );
-        for (command, flags) in [
-            ("check", &[][..]),
-            ("check", &["--strict-unreachable"][..]),
-            ("run", &[][..]),
-            ("run", &["--strict-unreachable"][..]),
-            ("run", &["--spidercam"][..]),
-            ("run", &["--spidercam-step"][..]),
-        ] {
-            let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
-                .arg(command)
-                .arg(&path)
-                .args(flags)
-                .output()
-                .unwrap();
-            assert_eq!(output.status.code(), Some(2), "{body}");
-            assert!(output.stdout.is_empty(), "{body}");
-            assert_eq!(
-                legacy_view(String::from_utf8(output.stderr).unwrap()),
-                expected,
-                "{body}"
-            );
+        for coordinate_mode in ["legacy", "display"] {
+            for (command, flags) in [
+                ("check", &[][..]),
+                ("check", &["--strict-unreachable"][..]),
+                ("run", &[][..]),
+                ("run", &["--strict-unreachable"][..]),
+                ("run", &["--spidercam"][..]),
+                ("run", &["--spidercam-step"][..]),
+            ] {
+                let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
+                    .arg(command)
+                    .arg(&path)
+                    .arg("--coordinate-mode")
+                    .arg(coordinate_mode)
+                    .args(flags)
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    output.status.code(),
+                    Some(2),
+                    "{body}, coordinate_mode={coordinate_mode}"
+                );
+                assert!(output.stdout.is_empty(), "{body}");
+                assert_eq!(
+                    legacy_view(String::from_utf8(output.stderr).unwrap()),
+                    expected,
+                    "{body}, coordinate_mode={coordinate_mode}"
+                );
+            }
         }
     }
     std::fs::remove_file(path).unwrap();
@@ -3505,6 +3912,293 @@ fn with_input_bytes(args: &[&str], input: &[u8]) -> std::process::Output {
         .unwrap();
     common::write_input(child.stdin.take().unwrap(), input).expect("cannot write CLI input");
     child.wait_with_output().unwrap()
+}
+
+#[test]
+fn experimental_function_assignments_write_shared_variables() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("examples/shared_function_assignments.dso");
+    let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
+        .args(["run", source.to_str().unwrap(), "--experimental-functions"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"20\n10\n11\ntrue\ntrue\n12\n12\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn experimental_local_function_assignments_shadow_shared_variables() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("examples/local_function_assignments.dso");
+    let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
+        .args(["run", source.to_str().unwrap(), "--experimental-functions"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"2\n11\n102\ntrue\n101\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn experimental_automatic_local_and_shared_name_scopes() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for (example, expected) in [
+        ("automatic_local_functions.dso", b"32\n5\n100\n".as_slice()),
+        (
+            "main_assignment_shared_names.dso",
+            b"3\n7\n11\n7\n".as_slice(),
+        ),
+    ] {
+        let source = root.join("examples").join(example);
+        let output = Command::new(env!("CARGO_BIN_EXE_drunkspider-rust-experiment"))
+            .args(["run", source.to_str().unwrap(), "--experimental-functions"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{example}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, expected, "{example}");
+        assert!(output.stderr.is_empty(), "{example}");
+    }
+}
+
+#[test]
+fn experimental_input_boxes_read_stdin_and_input_files() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("examples/input_functions.dso");
+    let input_file = root.join("examples/input_food.txt");
+    let source = source.to_str().unwrap();
+    let input_file = input_file.to_str().unwrap();
+    let input_file_option = format!("--input-file={input_file}");
+
+    let from_file = with_input(
+        &[
+            "run",
+            source,
+            "--experimental-functions",
+            &input_file_option,
+        ],
+        "",
+    );
+    assert!(from_file.status.success());
+    assert_eq!(from_file.stdout, b"first fly\n1\nsecond fly\n1\ndone\n0\n");
+    assert!(from_file.stderr.is_empty());
+
+    let shared_source = root.join("examples/shared_input_functions.dso");
+    let shared_source = shared_source.to_str().unwrap();
+    let shared_input = with_input(
+        &[
+            "run",
+            shared_source,
+            "--experimental-functions",
+            "--input-file",
+            input_file,
+        ],
+        "",
+    );
+    assert!(shared_input.status.success());
+    assert_eq!(
+        shared_input.stdout,
+        b"first fly\n1\nsecond fly\n1\ndone\n0\nsecond fly\n"
+    );
+    assert!(shared_input.stderr.is_empty());
+
+    let from_stdin = with_input(&["run", source, "--experimental-functions"], "third fly");
+    assert!(from_stdin.status.success());
+    assert_eq!(from_stdin.stdout, b"third fly\n1\ndone\n0\ndone\n0\n");
+    assert!(from_stdin.stderr.is_empty());
+
+    let empty_line = with_input(&["run", source, "--experimental-functions"], "\n");
+    assert!(empty_line.status.success());
+    assert_eq!(empty_line.stdout, b"\n1\ndone\n0\ndone\n0\n");
+    assert!(empty_line.stderr.is_empty());
+
+    let step_without_file = with_input(
+        &[
+            "run",
+            source,
+            "--experimental-functions",
+            "--spidercam-step",
+        ],
+        "q\n",
+    );
+    assert_eq!(step_without_file.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&step_without_file.stderr)
+            .contains("program input with --spidercam-step requires --input-file")
+    );
+
+    let predicate_source = root.join("examples/input_predicate.dso");
+    let predicate_source = predicate_source.to_str().unwrap();
+    let automatic_camera = with_input(
+        &[
+            "run",
+            predicate_source,
+            "--experimental-functions",
+            "--spidercam",
+        ],
+        "first fly\n",
+    );
+    assert!(automatic_camera.status.success());
+    assert_eq!(automatic_camera.stdout, b"fly found\n");
+    assert!(String::from_utf8_lossy(&automatic_camera.stderr).contains("[SpiderCam step="));
+
+    let stepped_camera = with_input(
+        &[
+            "run",
+            predicate_source,
+            "--experimental-functions",
+            "--input-file",
+            input_file,
+            "--spidercam-step",
+        ],
+        &"\n".repeat(64),
+    );
+    assert!(stepped_camera.status.success());
+    assert_eq!(stepped_camera.stdout, b"fly found\n");
+    assert!(String::from_utf8_lossy(&stepped_camera.stderr).contains("[SpiderCam step="));
+
+    let stepped_function_camera = with_input(
+        &[
+            "run",
+            source,
+            "--experimental-functions",
+            "--input-file",
+            input_file,
+            "--spidercam-step",
+        ],
+        &"\n".repeat(64),
+    );
+    assert!(stepped_function_camera.status.success());
+    assert_eq!(
+        stepped_function_camera.stdout,
+        b"first fly\n1\nsecond fly\n1\ndone\n0\n"
+    );
+    assert!(
+        String::from_utf8_lossy(&stepped_function_camera.stderr)
+            .contains("function: [raw] \"read_one\"")
+    );
+}
+
+#[test]
+fn spidercam_steps_through_nested_function_maps() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("examples/spidercam_functions.dso");
+    let source = source.to_str().unwrap();
+
+    let live = with_input(
+        &["run", source, "--experimental-functions", "--spidercam"],
+        "",
+    );
+    assert!(live.status.success());
+    assert_eq!(live.stdout, b"inside\n7\n");
+    let live_stderr = String::from_utf8_lossy(&live.stderr);
+    assert_eq!(live_stderr.matches("[SpiderCam step=").count(), 12);
+    assert!(live_stderr.contains("function: [raw] \"outer\""));
+    assert!(live_stderr.contains("function: [raw] \"inner\""));
+    assert!(live_stderr.contains("function: [raw] \"relay\""));
+    assert!(live_stderr.contains("variables: {[raw] \"value\"=[raw] \"7\"}"));
+
+    let stepped = with_input(
+        &[
+            "run",
+            source,
+            "--experimental-functions",
+            "--spidercam-step",
+        ],
+        &"\n".repeat(11),
+    );
+    assert!(stepped.status.success());
+    assert_eq!(stepped.stdout, b"inside\n7\n");
+    let stepped_stderr = String::from_utf8_lossy(&stepped.stderr);
+    assert_eq!(stepped_stderr.matches("[SpiderCam step=").count(), 12);
+    assert_eq!(
+        stepped_stderr
+            .matches("[SpiderCam] Enter: next box; q: stop")
+            .count(),
+        11
+    );
+    assert!(stepped_stderr.contains("[SpiderCam step=12 finished"));
+}
+
+#[test]
+fn input_file_errors_are_explicit_and_options_are_scoped() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("examples/input_functions.dso");
+    let input_file = root.join("examples/input_food.txt");
+    let source = source.to_str().unwrap();
+    let input_file = input_file.to_str().unwrap();
+
+    let missing = with_input(
+        &[
+            "run",
+            source,
+            "--experimental-functions",
+            "--input-file",
+            "/path/that/does/not/exist",
+        ],
+        "",
+    );
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("cannot read input file"));
+
+    let without_experiment = with_input(&["run", source, "--input-file", input_file], "");
+    assert_eq!(without_experiment.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&without_experiment.stderr)
+            .contains("--input-file requires --experimental-functions")
+    );
+
+    let check_command = with_input(
+        &[
+            "check",
+            source,
+            "--experimental-functions",
+            "--input-file",
+            input_file,
+        ],
+        "",
+    );
+    assert_eq!(check_command.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&check_command.stderr)
+            .contains("--input-file is only available with run")
+    );
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let invalid_utf8 = std::env::temp_dir().join(format!(
+        "drunkspider-input-invalid-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::write(&invalid_utf8, [0xff]).unwrap();
+    let invalid_utf8 = invalid_utf8.to_str().unwrap();
+    let invalid = with_input(
+        &[
+            "run",
+            source,
+            "--experimental-functions",
+            "--input-file",
+            invalid_utf8,
+        ],
+        "",
+    );
+    std::fs::remove_file(invalid_utf8).unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("is not valid UTF-8 at byte 1"));
 }
 
 #[test]
@@ -3686,7 +4380,10 @@ fn cli_version_is_standalone_and_reports_both_versions() {
     assert!(output.stderr.is_empty());
     assert_eq!(
         legacy_view(String::from_utf8(output.stdout).unwrap()),
-        "DrunkSpider 0.3.0\ndisplay Unicode 18.0.0 (experimental)\n",
+        format!(
+            "DrunkSpider {}\ndisplay Unicode 18.0.0 (experimental)\n",
+            env!("CARGO_PKG_VERSION")
+        ),
     );
 
     for arguments in [vec!["--version", "check"], vec!["--version=bad"]] {
@@ -3796,6 +4493,10 @@ fn cli_help_describes_commands_and_options_without_opening_source() {
             "--version",
             "--spidercam",
             "--spidercam-step",
+            "--experimental-functions",
+            "scalar functions",
+            "input boxes",
+            "logical conditions",
             "--strict-unreachable",
             "Unicode 18.0.0",
             "limited grapheme support",
@@ -5175,7 +5876,7 @@ fn connection_errors_precede_unreachable_cycle_during_repair() {
         1,
         ">>[<<chirp(0)]─┘",
         "error",
-        "non-caffeine-consuming cycle; graph must be acyclic after removing while true exits",
+        "non-caffeine-consuming cycle; graph must be acyclic after removing loop true exits",
         "",
     );
     let first_warnings = format!(
@@ -5777,7 +6478,7 @@ fn connection_diagnostics_include_all_problems_after_warnings() {
 fn unpaid_cycle_diagnostics_report_each_cycle_after_warnings() {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let message =
-        "non-caffeine-consuming cycle; graph must be acyclic after removing while true exits";
+        "non-caffeine-consuming cycle; graph must be acyclic after removing loop true exits";
     for (name, warnings, cycles) in [
         ("loop_unpaid_cycle.dso", vec![], vec![(4, 25)]),
         ("unreachable_cycle.dso", vec![(5, 1)], vec![(5, 1)]),

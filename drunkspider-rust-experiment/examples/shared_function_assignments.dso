@@ -1,0 +1,15 @@
+[☕ = 0]
+
+function inspect(count) returns
+[function start]→[chirp(count)]→[chirp(web count)]→[web count = count + 1]→[return web count]
+
+function set_ready(count) returns
+[function start]→[web ready = count > 0]→[return web ready]
+
+function increment(value) returns
+[function start]→[return value + 1]
+
+function bump(count) returns
+[function start]→[web count = increment(count)]→[return web count]
+
+[start]→[web count = 10]→[answer = inspect(20)]→[chirp(answer)]→[answer = set_ready(20)]→[chirp(answer)]→[chirp(web ready)]→[answer = bump(100)]→[chirp(answer)]→[chirp(web count)]→[end]

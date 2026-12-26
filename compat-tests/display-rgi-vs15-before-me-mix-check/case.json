@@ -1,0 +1,24 @@
+{
+  "id": "coordinate-display-rgi-vs15-before-me-mix-check",
+  "command": ["check"],
+  "source": "../display-coordinate-fixtures/rgi-regional-indicator-vs15-before-me-unsupported.dso",
+  "args": ["--coordinate-mode", "display"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": ["cannot determine display width", "U+1F1EF U+1F1F5 U+FE0E U+20DD"]
+    }
+  }
+}

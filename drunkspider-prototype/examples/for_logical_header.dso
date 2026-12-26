@@ -1,0 +1,8 @@
+[☕ = 1]
+function nextFlag() returns
+[function start]→[web calls = calls + 1]→[return calls == 1]
+[start]→[web calls = 0]→[for (flag = (false) || (nextFlag()); flag; flag = (false) || (nextFlag()))]─[true]→[chirp(flag)]→[continue]
+                        │
+                        [false]
+                        ↓
+                        [chirp(calls)]→[end]

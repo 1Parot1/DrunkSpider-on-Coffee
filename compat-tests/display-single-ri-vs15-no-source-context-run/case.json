@@ -1,0 +1,25 @@
+{
+  "id": "coordinate-display-single-ri-vs15-no-source-context-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/single-regional-indicator-vs15-unknown-width.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": ["single regional indicator; undefined variation U+1F1E6 U+FE0E"],
+      "not_contains": ["  2 | ", ">>", "source context omitted"]
+    }
+  }
+}

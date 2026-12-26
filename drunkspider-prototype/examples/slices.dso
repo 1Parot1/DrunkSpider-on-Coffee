@@ -1,0 +1,6 @@
+[☕ = 0]
+function tick() returns
+[function start]→[web count = count + 1]→[return count]
+function make() returns
+[function start]→[web count = count + 1]→[return [count, count + 1, count + 2]]
+[start]→[web count = 0]→[items = [0, 1, 2, 3, 4, 5]]→[chirp(items[1:4])]→[chirp(items[:2])]→[chirp(items[4:])]→[chirp(items[:])]→[chirp(items[4:2])]→[chirp(items[50:99])]→[chirp("a蜘蛛z"[1:3])]→[nested = [["shared"], "tail"]]→[copied = nested[:]]→[push(copied[0], "inside")]→[push(copied, "outside")]→[chirp(nested)]→[chirp(copied)]→[ordered = make()[tick():tick()]]→[chirp(ordered)]→[chirp(count)]→[end]

@@ -1,0 +1,34 @@
+{
+  "id": "coordinate-display-non-rgi-zwj-after-escaped-combining-sequence-prefix-no-source-context-check",
+  "command": ["check"],
+  "source": "../display-coordinate-fixtures/non-rgi-zwj-after-escaped-combining-sequence-prefix.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 30
+        }
+      ],
+      "contains": [
+        "U+1F577 U+200D U+1F577"
+      ],
+      "not_contains": [
+        "U+0065",
+        "U+0301",
+        "U+1F577 U+200D U+1F577 U+0301",
+        "  2 | ",
+        ">>",
+        "source context omitted"
+      ]
+    }
+  }
+}

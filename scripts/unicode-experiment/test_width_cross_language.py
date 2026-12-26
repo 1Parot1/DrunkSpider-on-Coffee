@@ -15,6 +15,8 @@ from width_subset import UnknownWidth, UnsupportedCluster, WidthData
 CASES = (
     ("A", "1"), ("A\u0301", "1"), ("A\u0301\u0308", "1"),
     ("漢", "2"), ("漢\u0301", "2"), ("→", "1"),
+    ("\u0915", "1"), ("\u0966", "1"), ("\u060c", "1"), ("\u00a0", "1"),
+    ("\u094d", "unsupported"), ("\u200b", "unsupported"),
     ("©", "1"), ("©\ufe0e", "1"), ("©\ufe0f", "2"),
     ("🕷", "1"), ("🕷\ufe0e", "1"), ("🕷\ufe0f", "2"),
     ("🕷\ufe0f\u0301", "2"), ("☕", "2"), ("☕\ufe0e", "2"),
@@ -52,8 +54,23 @@ CASES = (
     ("1\u20e3\ufe0f", "unsupported"), ("1\ufe0f\ufe0f\u20e3", "unsupported"),
     ("A\u180b", "unsupported"), ("A\u180f", "unsupported"),
     ("©\ufe0f\u180b", "unsupported"), ("1\ufe0f\u20e3\u180b", "unsupported"),
-    ("क्\u0924", "2"), ("क्\u0958", "unsupported"), ("A\ufe00", "unsupported"),
+    ("\u0915\u093e", "1"), ("\u0915\u093f", "1"),
+    ("क्\u0924", "2"), ("\u0915\u093c\u094d\u0924", "2"),
+    ("\u0958\u094d\u0924", "2"),
+    ("\u0915\u094d\u0958", "2"), ("\u0915\u094d\u0915\u093c", "2"),
+    ("क्\u0958", "2"), ("A\ufe00", "unsupported"),
     ("A\U000e0100", "unsupported"), ("A\u0301\ufe0f", "unsupported"),
+) + tuple(
+    (text, "unsupported")
+    for indicator in ("🇦", "🇦🇦", "🇯🇵")
+    for mark in ("\u0308", "\u093e", "\u20dd")
+    for selector in ("\ufe0e", "\ufe0f")
+    for text in (indicator + mark + selector, indicator + selector + mark)
+)
+
+NUKTA_CANONICAL_MAPPINGS = (
+    (0x0958, 0x0915), (0x0959, 0x0916), (0x095A, 0x0917), (0x095B, 0x091C),
+    (0x095C, 0x0921), (0x095D, 0x0922), (0x095E, 0x092B), (0x095F, 0x092F),
 )
 
 
@@ -88,6 +105,29 @@ class CrossLanguageWidthTests(unittest.TestCase):
                     python_result = "unsupported"
                 self.assertEqual(python_result, expected)
                 self.assertEqual(rust_result, expected)
+
+    def test_east_asian_neutral_examples_keep_category_specific_outcomes(self):
+        examples = (
+            (0x0915, "Lo", "1"),
+            (0x0966, "Nd", "1"),
+            (0x060C, "Po", "1"),
+            (0x00A9, "So", "1"),
+            (0x00A0, "Zs", "1"),
+            (0x094D, "Mn", "unsupported"),
+            (0x200B, "Cf", "unsupported"),
+            (0x0378, "Cn", "unknown"),
+        )
+        for code, category, expected in examples:
+            with self.subTest(code=f"U+{code:04X}"):
+                self.assertEqual(property_at(self.data.categories, code), category)
+                self.assertEqual(property_at(self.data.east_asian, code, "N"), "N")
+                try:
+                    actual = str(self.data.width(chr(code)))
+                except UnknownWidth:
+                    actual = "unknown"
+                except UnsupportedCluster:
+                    actual = "unsupported"
+                self.assertEqual(actual, expected)
 
     def test_noncharacters_private_use_and_unassigned_with_marks(self):
         driver_name = os.environ.get("DS_RUST_GRAPHEME_DRIVER")
@@ -4659,6 +4699,104 @@ class CrossLanguageWidthTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertEqual(result.stdout.splitlines(), ["2"] * len(texts))
 
+    def test_all_nukta_consonant_virama_consonant_combinations(self):
+        driver_name = os.environ.get("DS_RUST_GRAPHEME_DRIVER")
+        if not driver_name:
+            self.skipTest("Rust grapheme driver not supplied")
+        driver = str(Path(driver_name).resolve())
+        version = subprocess.run([driver, "--version", "--neo"], capture_output=True,
+                                 text=True, encoding="utf-8", timeout=10, check=True)
+        self.assertEqual(version.stdout.strip(), "icu_segmenter 2.4.0 engine=neo")
+
+        consonants = range(0x0915, 0x093A)
+        texts = [
+            chr(first) + "\u093c\u094d" + chr(last)
+            for first, last in itertools.product(consonants, repeat=2)
+        ]
+        self.assertEqual(len(texts), 1369)
+        for text in texts:
+            self.assertEqual(list(grapheme.graphemes(text)), [text], repr(text))
+            self.assertEqual(self.data.width(text), 2, repr(text))
+
+        corpus = "".join(" ".join(f"{ord(ch):X}" for ch in text) + "\n" for text in texts)
+        result = subprocess.run([driver, "--neo"], input=corpus, capture_output=True,
+                                text=True, encoding="utf-8", timeout=30, check=True)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines(),
+                         [f"0,{len(text)}" for text in texts])
+        result = self.run_driver(corpus)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines(), ["2"] * len(texts))
+
+    def test_precomposed_nukta_consonants_and_canonical_forms(self):
+        driver_name = os.environ.get("DS_RUST_GRAPHEME_DRIVER")
+        if not driver_name:
+            self.skipTest("Rust grapheme driver not supplied")
+        driver = str(Path(driver_name).resolve())
+        version = subprocess.run([driver, "--version", "--neo"], capture_output=True,
+                                 text=True, encoding="utf-8", timeout=10, check=True)
+        self.assertEqual(version.stdout.strip(), "icu_segmenter 2.4.0 engine=neo")
+
+        texts = [
+            chr(precomposed) + "\u094d" + chr(consonant)
+            for precomposed, _ in NUKTA_CANONICAL_MAPPINGS
+            for consonant in range(0x0915, 0x093A)
+        ]
+        for left_precomposed, left_decomposed in NUKTA_CANONICAL_MAPPINGS:
+            left_forms = (chr(left_precomposed), chr(left_decomposed) + "\u093c")
+            for right_precomposed, right_decomposed in NUKTA_CANONICAL_MAPPINGS:
+                right_forms = (chr(right_precomposed), chr(right_decomposed) + "\u093c")
+                texts.extend(left + "\u094d" + right
+                             for left in left_forms for right in right_forms)
+        self.assertEqual(len(texts), 8 * 37 + 8 * 8 * 4)
+        for text in texts:
+            self.assertEqual(list(grapheme.graphemes(text)), [text], repr(text))
+            self.assertEqual(self.data.width(text), 2, repr(text))
+
+        corpus = "".join(" ".join(f"{ord(ch):X}" for ch in text) + "\n" for text in texts)
+        result = subprocess.run([driver, "--neo"], input=corpus, capture_output=True,
+                                text=True, encoding="utf-8", timeout=30, check=True)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines(), [f"0,{len(text)}" for text in texts])
+        result = self.run_driver(corpus)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines(), ["2"] * len(texts))
+
+    def test_trailing_precomposed_nukta_consonants_and_canonical_forms(self):
+        driver_name = os.environ.get("DS_RUST_GRAPHEME_DRIVER")
+        if not driver_name:
+            self.skipTest("Rust grapheme driver not supplied")
+        driver = str(Path(driver_name).resolve())
+        version = subprocess.run([driver, "--version", "--neo"], capture_output=True,
+                                 text=True, encoding="utf-8", timeout=10, check=True)
+        self.assertEqual(version.stdout.strip(), "icu_segmenter 2.4.0 engine=neo")
+
+        texts = [
+            text
+            for consonant in range(0x0915, 0x093A)
+            for precomposed, decomposed in NUKTA_CANONICAL_MAPPINGS
+            for text in (
+                chr(consonant) + "\u094d" + chr(precomposed),
+                chr(consonant) + "\u094d" + chr(decomposed) + "\u093c",
+            )
+        ]
+        self.assertEqual(len(texts), 37 * 8 * 2)
+        for text in texts:
+            self.assertEqual(list(grapheme.graphemes(text)), [text], repr(text))
+            self.assertEqual(self.data.width(text), 2, repr(text))
+
+        corpus = "".join(" ".join(f"{ord(ch):X}" for ch in text) + "\n" for text in texts)
+        result = subprocess.run([driver, "--neo"], input=corpus, capture_output=True,
+                                text=True, encoding="utf-8", timeout=30, check=True)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines(), [f"0,{len(text)}" for text in texts])
+        result = self.run_driver(corpus)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines(), ["2"] * len(texts))
+
     def test_zwj_conjunct_boundaries_and_widths(self):
         driver_name = os.environ.get("DS_RUST_GRAPHEME_DRIVER")
         if not driver_name:
@@ -5009,8 +5147,17 @@ class CrossLanguageWidthTests(unittest.TestCase):
         self.assertEqual(len(texts), 1404)
         for text in texts:
             self.assertEqual(list(grapheme.graphemes(text)), [text], repr(text))
-            with self.assertRaises(UnknownWidth, msg=repr(text)):
+            points = tuple(map(ord, text))
+            base, selector = points[:-1], points[-1]
+            reasons = []
+            if len(base) == 1:
+                reasons.append("single regional indicator")
+            elif base not in self.data.flags:
+                reasons.append("non-RGI flag")
+            reasons.append(f"undefined variation U+{base[-1]:04X} U+{selector:04X}")
+            with self.assertRaises(UnknownWidth, msg=repr(text)) as raised:
                 self.data.width(text)
+            self.assertEqual(str(raised.exception), "; ".join(reasons), repr(text))
         corpus = "".join(" ".join(f"{ord(ch):X}" for ch in text) + "\n" for text in texts)
         result = subprocess.run([driver, "--neo"], input=corpus, capture_output=True,
                                 text=True, encoding="utf-8", timeout=30, check=True)
@@ -5039,6 +5186,25 @@ class CrossLanguageWidthTests(unittest.TestCase):
         self.assertEqual(self.data.width(text), 1)
         result = self.run_driver(" ".join(f"{ord(ch):X}" for ch in text) + "\n")
         self.assertEqual((result.returncode, result.stdout), (0, "1\n"), result.stderr)
+
+    def test_long_indic_conjunct_lengths(self):
+        texts = [
+            "\u094d".join(["क"] * consonant_count)
+            for consonant_count in (256, 1024, 4096, 16384)
+        ]
+        for text in texts:
+            with self.subTest(codepoints=len(text)):
+                self.assertEqual(list(grapheme.graphemes(text)), [text])
+                self.assertEqual(self.data.width(text), 2)
+
+        corpus = "".join(
+            " ".join(f"{ord(character):X}" for character in text) + "\n"
+            for text in texts
+        )
+        result = self.run_driver(corpus)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines(), ["2"] * len(texts))
 
     def test_zwnj_split_and_each_cluster_width_for_all_pairs(self):
         driver_name = os.environ.get("DS_RUST_GRAPHEME_DRIVER")

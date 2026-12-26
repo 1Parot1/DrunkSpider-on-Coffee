@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[text = "a蜘蛛z"]→[chirp(text[0])]→[chirp(text[1])]→[chirp(text[2])]→[chirp(text[3])]→[chirp("犬猫"[1])]→[end]

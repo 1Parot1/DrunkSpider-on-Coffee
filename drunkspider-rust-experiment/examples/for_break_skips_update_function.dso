@@ -1,0 +1,8 @@
+[☕ = 1]
+function advance() returns
+[function start]→[web updates = updates + 1]→[return updates]
+[start]→[web updates = 0]→[for (i = 0; true; i = advance())]─[true]→[break]
+                            │
+                            [false]
+                            ↓
+                            [chirp(updates)]→[end]

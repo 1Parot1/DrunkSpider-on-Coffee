@@ -1,0 +1,20 @@
+[☕ = 0]
+function relay(value) returns
+[function start]→[return value]
+function bump(value) returns
+[function start]→[return value + 1]
+function from_seed(seed, value = bump(relay(seed)), plus = value + 1) returns
+[function start]→[return plus]
+function from_shared(value = bump(web base)) returns
+[function start]→[return value]
+function record(value) returns
+[function start]→[web order = web order + value]→[return value]
+function add_default(base, value = record(base) + record("b")) returns
+[function start]→[return value]
+function builtin_default(base, value = replace(toString(record(base)), base, record("d"))) returns
+[function start]→[return value]
+function fail() returns
+[function start]→[return web missing]
+function lazy(value = fail() + 1) returns
+[function start]→[return value]
+[start]→[web base = 3]→[web order = ""]→[result = from_seed(4)]→[chirp(result)]→[result = from_seed(4, 9)]→[chirp(result)]→[result = lazy(7)]→[chirp(result)]→[result = from_shared()]→[chirp(result)]→[result = add_default("a")]→[chirp(result)]→[chirp(web order)]→[result = builtin_default("c")]→[chirp(result)]→[chirp(web order)]→[end]

@@ -1,0 +1,12 @@
+[☕ = 0]
+function score() returns
+[function start]→[return 4]
+function bump() returns
+[function start]→[web count = web count + 1]→[return web count]
+function chained_return() returns
+[function start]→[return 0 < score() < 5]
+function negated_return() returns
+[function start]→[return !(0 < score() < 5)]
+function skipped_return() returns
+[function start]→[return 5 < 1 < bump()]
+[start]→[web count = 0]→[matched = 0 < score() < 5]→[chirp(matched)]→[chirp(1 < score() < 5)]→[chirp(!(0 < score() < 5))]→[chirp(0 < bump() < bump())]→[chirp(web count)]→[chirp(chained_return())]→[chirp(negated_return())]→[chirp(skipped_return())]→[chirp(web count)]→[end]

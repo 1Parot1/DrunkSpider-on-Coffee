@@ -1,0 +1,5 @@
+[☕ = 0]
+function middle(text) returns
+[function start]→[return substring(text, 1, 4)]
+
+[start]→[source = "coffee"]→[chirp(substring(source, 1, 4))]→[chirp(middle(source))]→[chirp(substring("🕷️e\u{301}", 0, 1))]→[chirp(substring("coffee", 4, 2))]→[chirp(substring("abc", 9999999999999999999999999999999999, 9999999999999999999999999999999999))]→[substring("discarded", 0, 1)]→[chirp(source)]→[end]

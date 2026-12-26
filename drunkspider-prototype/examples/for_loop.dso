@@ -1,0 +1,8 @@
+[☕ = 3]
+                                         ┌──────────────────────────────────────────────────────────────────────────────┐
+                                         ↓                                                                              │
+[start]→[web count = 99]→[web total = 0]→[for (count = 1; count <= 3; count = count + 1)]─[true]→[total = total + count]┘
+                                         │
+                                         [false]
+                                         ↓
+                                         [chirp(total)]→[chirp(count)]→[end]

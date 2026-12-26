@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[items = split("a,b", ",")]→[alias = items]→[unshift(alias, "front")]→[chirp(items)]→[unshift(items, 42)]→[chirp(alias)]→[empty = split("", "")]→[unshift(empty, true)]→[chirp(empty)]→[nested = split("nested", ",")]→[unshift(items, nested)]→[chirp(alias)]→[end]

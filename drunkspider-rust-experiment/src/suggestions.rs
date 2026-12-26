@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-pub(super) fn close_matches<'a>(
+pub(super) fn close_matches<'a, T>(
     missing: &str,
-    variables: &'a HashMap<String, String>,
+    variables: &'a HashMap<String, T>,
 ) -> Vec<&'a str> {
     let target = missing.as_bytes();
     let mut positions: [Vec<usize>; 128] = std::array::from_fn(|_| Vec::new());

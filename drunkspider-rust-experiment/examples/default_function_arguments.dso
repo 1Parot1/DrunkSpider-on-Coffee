@@ -1,0 +1,8 @@
+[☕ = 0]
+function add(n, amount = 1) returns
+[function start]→[return n + amount]
+
+function pair(a = web base, b = a + 1 + (2 + 3)) returns
+[function start]→[return a + b]
+
+[start]→[web base = 10]→[answer = add(20)]→[chirp(answer)]→[answer = add(20, 22)]→[chirp(answer)]→[answer = pair()]→[chirp(answer)]→[answer = pair(10)]→[chirp(answer)]→[answer = pair(10, 2)]→[chirp(answer)]→[web base = 20]→[answer = pair()]→[chirp(answer)]→[end]

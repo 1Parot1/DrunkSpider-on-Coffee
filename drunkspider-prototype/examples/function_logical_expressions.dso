@@ -1,0 +1,16 @@
+[☕ = 0]
+function flag() returns
+[function start]→[web count = count + 1]→[return true]
+function negative() returns
+[function start]→[web count = count + 1]→[return false]
+function score() returns
+[function start]→[web count = count + 1]→[return count]
+function logical() returns
+[function start]→[return (flag()) && (score() < 5)]
+function conditional() returns
+[function start]→[if((!negative()) || (score() == 9))]─[true]→[return true]
+                 │
+                 [false]
+                 ↓
+                 [return false]
+[start]→[web count = 0]→[chirp((flag()) && (score() < 5))]→[chirp((false) && (flag()))]→[chirp((true) || (flag()))]→[chirp((score() + 1 < 5) && (score() < 5))]→[chirp(logical())]→[matched = (flag()) && (score() < 9)]→[chirp(matched)]→[chirp(count)]→[negated = !((flag()) && (false))]→[chirp(negated)]→[chirp(!((flag()) && (false)))]→[chirp(conditional())]→[chirp(count)]→[end]

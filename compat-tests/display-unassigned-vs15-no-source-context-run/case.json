@@ -1,0 +1,25 @@
+{
+  "id": "coordinate-display-unassigned-vs15-no-source-context-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/unassigned-undefined-variation-vs15.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": ["unassigned code point U+0378; undefined variation U+0378 U+FE0E"],
+      "not_contains": ["  2 | ", ">>", "source context omitted"]
+    }
+  }
+}

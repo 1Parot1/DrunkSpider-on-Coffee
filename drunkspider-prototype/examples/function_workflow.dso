@@ -1,0 +1,15 @@
+[☕ = 0]
+function is_coffee(text) returns
+[function start]→[return containsText(text, "coffee")]
+
+function is_tea(text) returns
+[function start]→[return containsText(text, "tea")]
+
+function report(text = trim(web raw))
+[function start]→[if(is_coffee(text) != is_tea(text))]─[true]→[chirp("ready")]→[chirp(text)]→[end]
+                 │
+                 [false]
+                 ↓
+                 [chirp("not ready")]→[end]
+
+[start]→[web raw = "  coffee  "]→[report()]→[end]

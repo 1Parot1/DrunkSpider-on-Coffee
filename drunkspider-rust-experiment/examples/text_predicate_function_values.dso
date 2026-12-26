@@ -1,0 +1,7 @@
+[☕ = 0]
+function has_fee(text) returns
+[function start]→[return containsText(text, "fee")]
+function find_fee(text) returns
+[function start]→[return findText(text, "fee")]
+
+[start]→[text = "coffee"]→[chirp(containsText(text, "fee"))]→[chirp(startsWith(text, "co"))]→[chirp(endsWith(text, "fee"))]→[found = containsText(text, "fly")]→[chirp(found)]→[chirp(!startsWith(text, "tea"))]→[chirp(has_fee(text))]→[chirp(findText(text, "fee"))]→[chirp(findTextLast("coffeefee", "fee"))]→[chirp(findText("豆☕豆", "☕"))]→[chirp(findTextLast("豆☕豆", ""))]→[chirp(findText(text, "tea"))]→[chirp(find_fee(text))]→[end]

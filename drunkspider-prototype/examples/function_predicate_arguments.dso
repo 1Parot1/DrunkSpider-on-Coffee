@@ -1,0 +1,15 @@
+[☕ = 0]
+function marker() returns
+[function start]→[web count = count + 1]→[return "coffee"]
+
+function matched() returns
+[function start]→[return containsText("iced coffee", marker())]
+
+function conditional() returns
+[function start]→[if(containsText("iced coffee", marker()))]─[true]→[return true]
+                 │
+                 [false]
+                 ↓
+                 [return false]
+
+[start]→[web count = 0]→[chirp(containsText("iced coffee", marker()))]→[chirp(!containsText("iced fly", marker()))]→[chirp((false) && (containsText(missing, marker())))]→[chirp((true) || (containsText(missing, marker())))]→[chirp((containsText("iced coffee", marker())) && (matched()))]→[chirp(conditional())]→[chirp(matched())]→[chirp(count)]→[end]

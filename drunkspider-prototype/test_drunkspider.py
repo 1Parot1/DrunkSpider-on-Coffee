@@ -97,6 +97,28 @@ def _eat_map(destination, received, done, *, function=False, before=""):
 
 
 class PrototypeTests(unittest.TestCase):
+    def test_else_if_continues_from_false_exit(self):
+        source = (
+            "[☕ = 0]\n"
+            "[start]→[if (false)]─[true]→[chirp(\"first\")]→[end]\n"
+            "        │\n"
+            "        [false]\n"
+            "        ↓\n"
+            "[else if (true)]─[true]→[chirp(\"second\")]→[end]\n"
+            "│\n"
+            "[false]\n"
+            "↓\n"
+            "[else]→[chirp(\"fallback\")]→[end]"
+        )
+        output = io.StringIO()
+        execute(compile_source(source), output)
+        self.assertEqual(output.getvalue(), "second\n")
+
+        fallback = source.replace("[else if (true)]", "[else if (false)]")
+        output = io.StringIO()
+        execute(compile_source(fallback, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "fallback\n")
+
     def test_experimental_logical_predicates_in_operands(self):
         for expression, expected in (
             ('(containsText("iced fly", "fly")) && (startsWith("iced fly", "iced "))', True),
@@ -1126,14 +1148,6 @@ class PrototypeTests(unittest.TestCase):
                 "[start]→[chirp(compare())]→[end]",
                 "function notify does not return a value",
             ),
-            (
-                "[☕ = 0]\nfunction echo() returns\n"
-                "[function start]→[return 1]\n"
-                "function compare() returns\n"
-                "[function start]→[return echo() < echo() < 3]\n"
-                "[start]→[chirp(compare())]→[end]",
-                "comparisons support one function call in a single comparison",
-            ),
         ):
             with self.subTest(message=message):
                 with self.assertRaisesRegex(CompileError, message):
@@ -1281,20 +1295,95 @@ class PrototypeTests(unittest.TestCase):
                 "[start]→[chirp(relay())]→[end]",
                 "expects 1 arguments; got 0",
             ),
+            (
+                "[☕ = 0]\nfunction echo(value) returns\n"
+                "[function start]→[return value]\n"
+                "function relay() returns\n"
+                "[function start]→[return echo(absent())]\n"
+                "[start]→[chirp(relay())]→[end]",
+                "undefined function: absent",
+            ),
+            (
+                "[☕ = 0]\nfunction notify()\n"
+                "[function start]→[return]\n"
+                "function echo(value) returns\n"
+                "[function start]→[return value]\n"
+                "function relay() returns\n"
+                "[function start]→[return echo(notify())]\n"
+                "[start]→[chirp(relay())]→[end]",
+                "function notify does not return a value",
+            ),
+            (
+                "[☕ = 0]\nfunction echo(value) returns\n"
+                "[function start]→[return value]\n"
+                "function relay() returns\n"
+                "[function start]→[return echo(echo())]\n"
+                "[start]→[chirp(relay())]→[end]",
+                "expects 1 arguments; got 0",
+            ),
         ):
             with self.subTest(message=message):
                 with self.assertRaisesRegex(CompileError, message):
                     compile_source(invalid_source, experimental_functions=True)
 
         nested_argument = (
-            "[☕ = 0]\nfunction echo(value) returns\n"
-            "[function start]→[return value]\n"
-            "function relay() returns\n"
-            "[function start]→[return echo(echo(1))]\n"
-            "[start]→[chirp(relay())]→[end]"
+            ROOT / "examples" / "nested_function_arguments.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(
+            compile_source(nested_argument, experimental_functions=True),
+            output,
         )
-        with self.assertRaisesRegex(CompileError, "unsupported or invalid expression"):
-            compile_source(nested_argument, experimental_functions=True)
+        self.assertEqual(output.getvalue(), "42\n3\n2\ntrue\nready\n5\ntrue\ntrue\n4\n")
+        value_expressions = (
+            ROOT / "examples" / "function_value_expressions.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(
+            compile_source(value_expressions, experimental_functions=True),
+            output,
+        )
+        self.assertEqual(output.getvalue(), "3\n34\n5!\n1\n8\n11!\n19\n13\n14\n13\n")
+
+        invalid_expressions = (
+            (
+                "[☕ = 0]\n[start]→[answer = absent() + 1]→[end]",
+                "undefined function: absent",
+            ),
+            (
+                "[☕ = 0]\nfunction empty()\n"
+                "[function start]→[return]\n"
+                "[start]→[answer = empty() + 1]→[end]",
+                "function empty does not return a value",
+            ),
+            (
+                "[☕ = 0]\nfunction identity(value) returns\n"
+                "[function start]→[return value]\n"
+                "[start]→[answer = identity() + 1]→[end]",
+                "expects 1 arguments; got 0",
+            ),
+            (
+                "[☕ = 0]\n[start]→[length(absent())]→[end]",
+                "undefined function: absent",
+            ),
+        )
+        for invalid_source, message in invalid_expressions:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(CompileError, message):
+                    compile_source(invalid_source, experimental_functions=True)
+
+        comparison_expression = (
+            "[☕ = 0]\nfunction inner() returns\n"
+            "[function start]→[return 1]\n"
+            "[start]→[answer = inner() + 1 > 0]→[chirp(answer)]→[end]"
+        )
+        with self.subTest(source=comparison_expression):
+            output = io.StringIO()
+            execute(
+                compile_source(comparison_expression, experimental_functions=True),
+                output,
+            )
+            self.assertEqual(output.getvalue(), "true\n")
 
         prefix = "[start]→"
         condition = '[if(!(length("coffee") == 7))]'
@@ -1939,7 +2028,7 @@ class PrototypeTests(unittest.TestCase):
         execute(compile_source(source, experimental_functions=True), output)
         self.assertEqual(output.getvalue(), "6\n9\n6\nHello, coffee!\nWelcome!\n")
 
-        for default in ("(1)", '(length("coffee") + 1)'):
+        for default in ("(1)", "length()"):
             with self.subTest(default=default):
                 source = (
                     "[☕ = 0]\nfunction pick(value = "
@@ -1949,6 +2038,73 @@ class PrototypeTests(unittest.TestCase):
                 )
                 with self.assertRaises(CompileError):
                     compile_source(source, experimental_functions=True)
+
+    def test_experimental_function_defaults_allow_pure_builtin_calls(self):
+        source = (ROOT / "examples" / "builtin_function_defaults.dso").read_text(
+            encoding="utf-8"
+        )
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "true\ncoftea66\ntrue\ncoftea66\n")
+
+        invalid_sources = (
+            '[☕ = 0]\nfunction describe(text = length(later), later = "x") returns\n'
+            "[function start]→[return text]\n[start]→[end]",
+        )
+        for invalid_source in invalid_sources:
+            with self.subTest(invalid_source=invalid_source):
+                with self.assertRaises(CompileError):
+                    compile_source(invalid_source, experimental_functions=True)
+
+    def test_experimental_function_defaults_allow_user_defined_calls(self):
+        source = (ROOT / "examples" / "function_call_defaults.dso").read_text(
+            encoding="utf-8"
+        )
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "6\n10\n7\n4\nab\nab\nd\nabcd\n")
+
+        invalid_sources = (
+            '[☕ = 0]\nfunction outer(value = missing()) returns\n'
+            "[function start]→[return value]\n[start]→[end]",
+            '[☕ = 0]\nfunction inner(value) returns\n[function start]→[return value]\n'
+            'function outer(value = inner()) returns\n[function start]→[return value]\n'
+            "[start]→[end]",
+            '[☕ = 0]\nfunction inner()\n[function start]→[return]\n'
+            'function outer(value = inner()) returns\n[function start]→[return value]\n'
+            "[start]→[end]",
+            '[☕ = 0]\nfunction inner() returns\n[function start]→[return 1]\n'
+            'function outer(value = inner() == 1) returns\n[function start]→[return value]\n'
+            "[start]→[end]",
+            '[☕ = 0]\nfunction inner(value) returns\n[function start]→[return value]\n'
+            'function outer(value = inner(later), later = 1) returns\n'
+            "[function start]→[return value]\n[start]→[end]",
+            '[☕ = 0]\nfunction inner() returns\n[function start]→[return "x"]\n'
+            'function outer(value = toString(inner(1))) returns\n'
+            '[function start]→[return value]\n[start]→[end]',
+            '[☕ = 0]\nfunction inner()\n[function start]→[return]\n'
+            'function outer(value = toString(inner())) returns\n'
+            '[function start]→[return value]\n[start]→[end]',
+        )
+        for invalid_source in invalid_sources:
+            with self.subTest(invalid_source=invalid_source):
+                with self.assertRaises(CompileError):
+                    compile_source(invalid_source, experimental_functions=True)
+
+        omitted_source = source.replace("lazy(7)", "lazy()")
+        with self.assertRaisesRegex(RuntimeError_, "undefined variable: missing"):
+            execute(
+                compile_source(omitted_source, experimental_functions=True),
+                io.StringIO(),
+            )
+
+    def test_experimental_function_workflow_example_runs(self):
+        source = (ROOT / "examples" / "function_workflow.dso").read_text(
+            encoding="utf-8"
+        )
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "ready\ncoffee\n")
 
     def test_experimental_function_defaults_allow_nested_parentheses_around_addition(self):
         source = (
@@ -2227,6 +2383,68 @@ class PrototypeTests(unittest.TestCase):
                 output = io.StringIO()
                 execute(compile_source(source, experimental_functions=True), output)
                 self.assertEqual(output.getvalue(), expected + "\n")
+
+    def test_experimental_normalize_nfc_uses_unicode_18_and_preserves_input(self):
+        source = (ROOT / "examples" / "normalize_nfc.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "é\n2\n1\nÅ\n가\nÀ\u0315\nﬃ\n")
+
+        with self.assertRaises(CompileError):
+            compile_source(
+                '[☕ = 0]\n[start]→[value = normalizeNFC("a", "b")]→[end]',
+                experimental_functions=True,
+            )
+        with self.assertRaises(CompileError):
+            compile_source(
+                '[☕ = 0]\n[start]→[value = normalizeNFC("a")]→[end]',
+                experimental_functions=False,
+            )
+
+        output = io.StringIO()
+        with self.assertRaises(RuntimeError_) as error:
+            execute(
+                compile_source(
+                    "[☕ = 0]\n[start]→[value = normalizeNFC(42)]→[chirp(value)]→[end]",
+                    experimental_functions=True,
+                ),
+                output,
+            )
+        self.assertIn("normalizeNFC requires a string", str(error.exception))
+        self.assertEqual(output.getvalue(), "")
+
+    def test_experimental_case_mapping_uses_full_default_unicode_mappings(self):
+        source = (ROOT / "examples" / "case_mapping.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            "STRASSE\nος\ni\u0307\nFFI\nI\nE\u0301\nstraße\n",
+        )
+
+    def test_experimental_case_mapping_validates_types_arity_and_mode(self):
+        for expression, message in (
+            ("toUpper(42)", "toUpper requires a string"),
+            ("toLower(true)", "toLower requires a string"),
+        ):
+            with self.subTest(expression=expression):
+                source = f'[☕ = 0]\n[start]→[value = {expression}]→[chirp(value)]→[end]'
+                output = io.StringIO()
+                with self.assertRaisesRegex(RuntimeError_, message):
+                    execute(compile_source(source, experimental_functions=True), output)
+                self.assertEqual(output.getvalue(), "")
+        for expression in ('toUpper()', 'toLower("a", "b")'):
+            with self.subTest(expression=expression):
+                with self.assertRaises(CompileError):
+                    compile_source(
+                        f'[☕ = 0]\n[start]→[value = {expression}]→[end]',
+                        experimental_functions=True,
+                    )
+        with self.assertRaises(CompileError):
+            compile_source(
+                '[☕ = 0]\n[start]→[value = toUpper("a")]→[end]',
+                experimental_functions=False,
+            )
 
     def test_experimental_replace_uses_exact_codepoints_without_normalization(self):
         for arguments, expected in (
@@ -3030,6 +3248,479 @@ class PrototypeTests(unittest.TestCase):
         self.assertEqual(result.stdout, "fly found\n")
         self.assertIn("finished", result.stderr)
         self.assertIn("food=first fly", result.stderr)
+
+    def test_experimental_split_join_and_string_list_length(self):
+        source = (
+            '[☕ = 0]\n[start]→[items = split("a,,b,", ",")]→[chirp(items)]→'
+            '[joined = join(items, "|")]→[chirp(joined)]→[chirp(length(items))]→'
+            '[shown = toString(items)]→[chirp(shown)]→[characters = split("蜘蛛", "")]→'
+            '[chirp(join(characters, "-"))]→[empty = split("", "")]→[chirp(empty)]→'
+            '[empty = split("", ",")]→[chirp(empty)]→[chirp(join(empty, ","))]→[end]'
+        )
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            '["a", "", "b", ""]\na||b|\n4\n["a", "", "b", ""]\n蜘-蛛\n[]\n[""]\n\n',
+        )
+
+    def test_experimental_list_literals_support_nested_value_expressions(self):
+        source = (ROOT / "examples" / "list_literals.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            '[]\n[3, "coffee", true, [[2, 3], []], 2, 2, 1]\n'
+            '[2, 3]\ntrue\n[2, 3]\n3\n[6, 7]\n',
+        )
+
+        with self.assertRaises(CompileError):
+            compile_source('[☕ = 0]\n[start]→[items = []]→[end]')
+
+        for expression in ("[, 1]", "[1,]", "[1,,2]"):
+            with self.subTest(expression=expression), self.assertRaises(CompileError):
+                compile_source(
+                    f'[☕ = 0]\n[start]→[items = {expression}]→[end]',
+                    experimental_functions=True,
+                )
+
+    def test_experimental_slices_support_strings_lists_and_ordered_endpoints(self):
+        source = (ROOT / "examples" / "slices.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            '[1, 2, 3]\n[0, 1]\n[4, 5]\n[0, 1, 2, 3, 4, 5]\n'
+            '[]\n[]\n蜘蛛\n[[\"shared\", \"inside\"], \"tail\"]\n'
+            '[[\"shared\", \"inside\"], \"tail\", \"outside\"]\n[3]\n3\n',
+        )
+
+        with self.assertRaises(CompileError):
+            compile_source(source)
+        for expression in ("items[::]", "items[:1:2]"):
+            with self.subTest(expression=expression), self.assertRaises(CompileError):
+                compile_source(
+                    f'[☕ = 0]\n[start]→[items = [1, 2]]→[value = {expression}]→[end]',
+                    experimental_functions=True,
+                )
+        with self.assertRaises(CompileError):
+            compile_source(
+                '[☕ = 0]\n[start]→[items = [1, 2]]→[items[0:1] = [3]]→[end]',
+                experimental_functions=True,
+            )
+
+    def test_experimental_slices_reject_invalid_types_and_negative_endpoints(self):
+        for expression, message in (
+            ('1[:]', "slicing requires a string or list"),
+            ('"text"[true:]', "slice start requires an integer"),
+            ('"text"[:toNumber("-1")]', "slice end must be nonnegative"),
+            ('[1, 2][false:]', "slice start requires an integer"),
+        ):
+            source = f'[☕ = 0]\n[start]→[chirp({expression})]→[end]'
+            with self.subTest(expression=expression):
+                with self.assertRaisesRegex(RuntimeError_, message):
+                    execute(
+                        compile_source(source, experimental_functions=True),
+                        io.StringIO(),
+                    )
+
+    def test_experimental_string_indexing_returns_unicode_codepoints(self):
+        source = (ROOT / "examples" / "string_indexing.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "a\n蜘\n蛛\nz\n猫\n")
+
+        with self.assertRaises(CompileError):
+            compile_source(source)
+        for expression, message in (
+            ('"text"[true]', "string index requires an integer"),
+            ('"text"[toNumber("-1")]', "string index out of range"),
+            ('"text"[4]', "string index out of range"),
+            ("1[0]", "indexing requires a string or list"),
+        ):
+            program_source = f'[☕ = 0]\n[start]→[chirp({expression})]→[end]'
+            with self.subTest(expression=expression):
+                with self.assertRaisesRegex(RuntimeError_, message):
+                    execute(
+                        compile_source(program_source, experimental_functions=True),
+                        io.StringIO(),
+                    )
+
+        assignment = (
+            '[☕ = 0]\n[start]→[text = "text"]→[text[0] = "T"]→[end]'
+        )
+        with self.assertRaisesRegex(RuntimeError_, "indexed assignment requires a list"):
+            execute(compile_source(assignment, experimental_functions=True), io.StringIO())
+
+    def test_experimental_shared_lists_indexing_push_and_shallow_copy(self):
+        source = (ROOT / "examples" / "shared_lists.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            'inserted\n'
+            '["first", "changed", "b", 42, "tail", "function"]\n'
+            '["first", true, "b", 42, "tail", "function"]\n'
+            '[-2, 3, 3, 10]\n'
+            '[10, 3, 3, -2]\n'
+            '["a", "b", "b", "あ"]\n'
+            '["あ", "b", "b", "a"]\n'
+            '[]\n'
+            '0\n-1\n1\n-1\n-1\n0\n0\n'
+            '[["shared"]]\n[["shared"], <cycle>]\n',
+        )
+
+    def test_experimental_find_last_searches_snapshot_with_structural_equality(self):
+        source = (ROOT / "examples" / "find_last.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "2\n-1\n-1\n-1\n1\n1\n")
+
+        invalid_list = (
+            '[☕ = 0]\n[start]→[items = "not a list"]→[findLast(items, 1)]→[end]'
+        )
+        with self.assertRaisesRegex(RuntimeError_, "findLast requires a list"):
+            execute(
+                compile_source(invalid_list, experimental_functions=True),
+                io.StringIO(),
+            )
+
+        for statement in ("findLast(items)", "findLast(items, 1, 2)"):
+            with self.subTest(statement=statement), self.assertRaises(CompileError):
+                compile_source(
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]',
+                    experimental_functions=True,
+                )
+
+    def test_experimental_contains_searches_with_structural_equality(self):
+        source = (ROOT / "examples" / "contains.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            "true\nfalse\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\n",
+        )
+
+        invalid_list = (
+            '[☕ = 0]\n[start]→[items = "not a list"]→[contains(items, 1)]→[end]'
+        )
+        with self.assertRaisesRegex(RuntimeError_, "contains requires a list"):
+            execute(
+                compile_source(invalid_list, experimental_functions=True),
+                io.StringIO(),
+            )
+
+        for statement in ("contains(items)", "contains(items, 1, 2)"):
+            with self.subTest(statement=statement), self.assertRaises(CompileError):
+                compile_source(
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]',
+                    experimental_functions=True,
+                )
+
+    def test_experimental_pop_returns_and_removes_last_value(self):
+        source = (ROOT / "examples" / "pop.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            'b\n["a"]\n["n", "e", "s", "t", "e", "d"]\n["a"]\ntrue\n["a"]\n',
+        )
+
+        for statement, message in (
+            ('pop("not a list")', "pop requires a list"),
+            ('pop(items)', "pop requires a non-empty list"),
+        ):
+            with self.subTest(statement=statement):
+                source = (
+                    '[☕ = 0]\n[start]→[items = split("", "")]→'
+                    f'[{statement}]→[end]'
+                )
+                with self.assertRaisesRegex(RuntimeError_, message):
+                    execute(
+                        compile_source(source, experimental_functions=True),
+                        io.StringIO(),
+                    )
+
+        for statement in ("pop()", "pop(items, 1)"):
+            with self.subTest(statement=statement), self.assertRaises(CompileError):
+                compile_source(
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]',
+                    experimental_functions=True,
+                )
+
+    def test_experimental_shift_returns_and_removes_first_value(self):
+        source = (ROOT / "examples" / "shift.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            'a\n["b"]\nb\n[42]\n42\n[["nested"]]\n["nested"]\n[]\n',
+        )
+
+        with self.assertRaises(CompileError):
+            compile_source(
+                '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                '[shift(items)]→[end]'
+            )
+
+        for statement, message in (
+            ('shift("not a list")', "shift requires a list"),
+            ("shift(items)", "shift requires a non-empty list"),
+        ):
+            with self.subTest(statement=statement):
+                source = (
+                    '[☕ = 0]\n[start]→[items = split("", "")]→'
+                    f'[{statement}]→[end]'
+                )
+                with self.assertRaisesRegex(RuntimeError_, message):
+                    execute(
+                        compile_source(source, experimental_functions=True),
+                        io.StringIO(),
+                    )
+
+        for statement in ("shift()", "shift(items, 1)"):
+            with self.subTest(statement=statement), self.assertRaises(CompileError):
+                compile_source(
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]',
+                    experimental_functions=True,
+                )
+
+    def test_experimental_remove_value_removes_first_structural_match(self):
+        source = (ROOT / "examples" / "remove_value.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            '["a", "b"]\n["a", "b", ["nested"]]\n["a", "b"]\n'
+            '["a", "b"]\n["b"]\n',
+        )
+
+        with self.assertRaises(CompileError):
+            compile_source(
+                '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                '[removeValue(items, "x")]→[end]'
+            )
+
+        for statement, message in (
+            ('removeValue("not a list", "x")', "removeValue requires a list"),
+            ('removeValue(items, "missing")', "removeValue could not find a matching value"),
+        ):
+            with self.subTest(statement=statement):
+                source = (
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]'
+                )
+                with self.assertRaisesRegex(RuntimeError_, message):
+                    execute(
+                        compile_source(source, experimental_functions=True),
+                        io.StringIO(),
+                    )
+
+        for statement in (
+            'removeValue(items, "x", "extra")',
+            "removeValue(items)",
+        ):
+            with self.subTest(statement=statement), self.assertRaises(CompileError):
+                compile_source(
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]',
+                    experimental_functions=True,
+                )
+
+    def test_experimental_reverse_mutates_shared_list_in_place(self):
+        source = (ROOT / "examples" / "reverse.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            '["c", "b", "a"]\n[["nested"], "a", "b", "c"]\n[]\n',
+        )
+
+        with self.assertRaises(CompileError):
+            compile_source(
+                '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                '[reverse(items)]→[end]'
+            )
+
+        with self.assertRaisesRegex(RuntimeError_, "reverse requires a list"):
+            execute(
+                compile_source(
+                    '[☕ = 0]\n[start]→[reverse("not a list")]→[end]',
+                    experimental_functions=True,
+                ),
+                io.StringIO(),
+            )
+
+        for statement in ("reverse()", 'reverse(items, "extra")'):
+            with self.subTest(statement=statement), self.assertRaises(CompileError):
+                compile_source(
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]',
+                    experimental_functions=True,
+                )
+
+    def test_experimental_clear_empties_shared_list_in_place(self):
+        source = (ROOT / "examples" / "clear.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            '[]\n[["nested"]]\n[]\n[]\n',
+        )
+
+        with self.assertRaises(CompileError):
+            compile_source(
+                '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                '[clear(items)]→[end]'
+            )
+
+        with self.assertRaisesRegex(RuntimeError_, "clear requires a list"):
+            execute(
+                compile_source(
+                    '[☕ = 0]\n[start]→[clear("not a list")]→[end]',
+                    experimental_functions=True,
+                ),
+                io.StringIO(),
+            )
+
+        for statement in ("clear()", 'clear(items, "extra")'):
+            with self.subTest(statement=statement), self.assertRaises(CompileError):
+                compile_source(
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]',
+                    experimental_functions=True,
+                )
+
+    def test_experimental_unshift_adds_values_to_shared_list_front(self):
+        source = (ROOT / "examples" / "unshift.dso").read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            '["front", "a", "b"]\n[42, "front", "a", "b"]\n[true]\n'
+            '[["nested"], 42, "front", "a", "b"]\n',
+        )
+
+        with self.assertRaises(CompileError):
+            compile_source(
+                '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                '[unshift(items, 1)]→[end]'
+            )
+
+        with self.assertRaisesRegex(RuntimeError_, "unshift requires a list"):
+            execute(
+                compile_source(
+                    '[☕ = 0]\n[start]→[unshift("not a list", 1)]→[end]',
+                    experimental_functions=True,
+                ),
+                io.StringIO(),
+            )
+
+        for statement in ("unshift(items)", "unshift(items, 1, 2)"):
+            with self.subTest(statement=statement), self.assertRaises(CompileError):
+                compile_source(
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]',
+                    experimental_functions=True,
+                )
+
+        for statement, message in (
+            ('value = items["0"]', "list index requires an integer"),
+            ('value = items[toNumber("-1")]', "list index out of range"),
+            ("value = items[2]", "list index out of range"),
+            ('push("not a list", 1)', "push requires a list"),
+            ('insert("not a list", 0, 1)', "insert requires a list"),
+            ('insert(items, "0", 1)', "list index requires an integer"),
+            ('insert(items, toNumber("-1"), 1)', "list index out of range"),
+            ("insert(items, 2, 1)", "list index out of range"),
+            ('value = removeAt("not a list", 0)', "removeAt requires a list"),
+            ('value = removeAt(items, "0")', "list index requires an integer"),
+            ('value = removeAt(items, toNumber("-1"))', "list index out of range"),
+            ("value = removeAt(items, 1)", "list index out of range"),
+            ('sort("not a list")', "sort requires a list"),
+            ('sortDescending("not a list")', "sortDescending requires a list"),
+            ('find("not a list", 1)', "find requires a list"),
+        ):
+            with self.subTest(statement=statement):
+                source = (
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]'
+                )
+                output = io.StringIO()
+                with self.assertRaisesRegex(RuntimeError_, message):
+                    execute(compile_source(source, experimental_functions=True), output)
+
+        for name in ("sort", "sortDescending"):
+            for setup in (
+                '[items[0] = true]→',
+                '[items[0] = toNumber("1")]→[push(items, "x")]→',
+            ):
+                source = (
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'{setup}[{name}(items)]→[end]'
+                )
+                with self.subTest(name=name, setup=setup), self.assertRaisesRegex(
+                    RuntimeError_,
+                    f"{name} requires a list containing only numbers or only strings",
+                ):
+                    execute(compile_source(source, experimental_functions=True), io.StringIO())
+
+        for statement in (
+            "insert(items, 0)",
+            "insert(items, 0, 1, 2)",
+            "removeAt(items)",
+            "removeAt(items, 0, 1)",
+            "sort()",
+            "sort(items, 1)",
+            "sortDescending()",
+            "sortDescending(items, 1)",
+            "find(items)",
+            "find(items, 1, 2)",
+        ):
+            with self.subTest(statement=statement):
+                source = (
+                    '[☕ = 0]\n[start]→[items = split("x", "")]→'
+                    f'[{statement}]→[end]'
+                )
+                with self.assertRaises(CompileError):
+                    compile_source(source, experimental_functions=True)
+
+        invalid_target = (
+            '[☕ = 0]\n[start]→[items = "not a list"]→[items[0] = 3]→[end]'
+        )
+        with self.assertRaisesRegex(RuntimeError_, "indexed assignment requires a list"):
+            execute(compile_source(invalid_target, experimental_functions=True), io.StringIO())
+
+        invalid_join = (
+            '[☕ = 0]\n[start]→[items = split("a", "")]→[push(items, 1)]→'
+            '[joined = join(items, ",")]→[end]'
+        )
+        with self.assertRaisesRegex(RuntimeError_, "join requires a list of strings"):
+            execute(compile_source(invalid_join, experimental_functions=True), io.StringIO())
+
+    def test_experimental_split_and_join_require_supported_values_and_arity(self):
+        for expression, message in (
+            ('split(42, ",")', "split requires two strings"),
+            ('join("text", ",")', "join requires a list of strings"),
+            ('join(split("a", ","), 42)', "join separator requires a string"),
+        ):
+            with self.subTest(expression=expression):
+                source = f'[☕ = 0]\n[start]→[value = {expression}]→[chirp("not reached")]→[end]'
+                output = io.StringIO()
+                with self.assertRaisesRegex(RuntimeError_, message):
+                    execute(compile_source(source, experimental_functions=True), output)
+                self.assertEqual(output.getvalue(), "")
+        for expression in ('split("a")', 'join(split("a", ","))'):
+            with self.subTest(expression=expression):
+                source = f'[☕ = 0]\n[start]→[value = {expression}]→[end]'
+                with self.assertRaises(CompileError):
+                    compile_source(source, experimental_functions=True)
+        with self.assertRaises(CompileError):
+            compile_source('[☕ = 0]\n[start]→[split("a", ",")]→[end]')
 
     def test_experimental_length_counts_literal_and_concatenated_strings_without_output_by_itself(self):
         for expression, expected in (
@@ -4392,7 +5083,7 @@ class PrototypeTests(unittest.TestCase):
             ("local = 1", "invalid or reserved"),
             ("a =", "invalid or reserved"),
             ("a = 1,", "invalid or reserved"),
-            ("a = other()", "invalid or reserved"),
+            ("a = other()", "undefined function: other"),
             (r'a = "\q"', "unsupported escape"),
             ("a = 1 + + 2", "invalid or reserved"),
             ("a = " + "1" * 35, "34 significant digits"),
@@ -5054,12 +5745,17 @@ class PrototypeTests(unittest.TestCase):
 
         with self.assertRaisesRegex(CompileError, "undefined function: absent"):
             compile_source("[☕ = 0]\n[start]→[chirp(absent())]→[end]", experimental_functions=True)
-        with self.assertRaises(CompileError):
-            compile_source(
-                "[☕ = 0]\nfunction identity(value) returns\n"
-                "[function start]→[return value]\n"
-                "[start]→[chirp(identity(true) + 1)]→[end]",
-                experimental_functions=True,
+        with self.assertRaisesRegex(
+            RuntimeError_, "addition requires numeric values or two strings",
+        ):
+            execute(
+                compile_source(
+                    "[☕ = 0]\nfunction identity(value) returns\n"
+                    "[function start]→[return value]\n"
+                    "[start]→[chirp(identity(true) + 1)]→[end]",
+                    experimental_functions=True,
+                ),
+                io.StringIO(),
             )
 
     def test_experimental_boolean_function_calls_can_drive_if_and_while(self):
@@ -5176,11 +5872,16 @@ class PrototypeTests(unittest.TestCase):
             execute(compile_source(branch, experimental_functions=True), output)
             self.assertEqual(output.getvalue(), expected)
 
-        with self.assertRaisesRegex(CompileError, "one function call in a single comparison"):
-            compile_source(
-                branch.replace("[if(score() == 5)]", "[if(score() < 5 < 10)]"),
-                experimental_functions=True,
-            )
+        chained_branch = branch.replace("[if(score() == 5)]", "[if(score() < 5 < 10)]")
+        output = io.StringIO()
+        execute(compile_source(chained_branch, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "yes\n")
+        negated_chained_branch = branch.replace(
+            "[if(score() == 5)]", "[if(!(score() < 5 < 10))]",
+        )
+        output = io.StringIO()
+        execute(compile_source(negated_chained_branch, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "no\n")
 
         mutation_prefix = (
             "[☕ = 0]\nfunction change() returns\n"
@@ -5216,6 +5917,20 @@ class PrototypeTests(unittest.TestCase):
             RuntimeError_, "condition requires a numeric value or two strings",
         ):
             execute(compile_source(invalid_source, experimental_functions=True), io.StringIO())
+
+    def test_experimental_two_function_calls_in_comparisons_keep_call_order(self):
+        source = (
+            "[☕ = 0]\nfunction bump() returns\n"
+            "[function start]→[web count = web count + 1]→[return web count]\n"
+            "function in_order() returns\n"
+            "[function start]→[return bump() < bump()]\n"
+            "[start]→[web count = 0]→[matched = bump() < bump()]→[chirp(matched)]→"
+            "[chirp(web count)]→[chirp(in_order())]→[chirp(bump() < bump())]→"
+            "[chirp(web count)]→[end]"
+        )
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "true\n2\ntrue\ntrue\n6\n")
 
     def test_experimental_chirp_can_output_negated_boolean_function_calls(self):
         source = (
@@ -5289,6 +6004,8 @@ class PrototypeTests(unittest.TestCase):
             ("((score() > 3))", "true\n"),
             ("!((score() > 3))", "false\n"),
             ("score() == 5", "false\n"),
+            ("score() < 5 < 10", "true\n"),
+            ("1 < score() < 10", "true\n"),
         ):
             source = prefix + f"[start]→[local matched = {expression}]→[chirp(matched)]→[end]"
             output = io.StringIO()
@@ -5306,9 +6023,10 @@ class PrototypeTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), "true\n2\n")
 
         for expression, message in (
-            ("score() < 5 < 10", "one function call in a single comparison"),
             ("score(1) > 3", "expects 0 arguments; got 1"),
             ("missing() > 0", "undefined function: missing"),
+            ("score() < missing() < 5", "undefined function: missing"),
+            ("score() < score(1) < 10", "expects 0 arguments; got 1"),
         ):
             source = prefix + f"[start]→[local matched = {expression}]→[end]"
             with self.subTest(expression=expression):
@@ -5334,6 +6052,121 @@ class PrototypeTests(unittest.TestCase):
         ):
             execute(compile_source(invalid_comparison, experimental_functions=True), output)
         self.assertEqual(output.getvalue(), "")
+
+    def test_experimental_function_comparison_chains_preserve_order_and_short_circuit(self):
+        source = Path(__file__).with_name("examples").joinpath(
+            "function_comparison_chains.dso",
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            "true\ntrue\nfalse\ntrue\n2\ntrue\nfalse\nfalse\n2\n",
+        )
+
+    def test_experimental_function_calls_work_inside_comparison_operands(self):
+        source = Path(__file__).with_name("examples").joinpath(
+            "function_comparison_expressions.dso",
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            "true\nfalse\ntrue\nfalse\ntrue\n7\ntrue\n8\n",
+        )
+
+        invalid_sources = (
+            (
+                "[☕ = 0]\n[start]→[matched = 0 < absent() + 1 < 3]→[end]",
+                "undefined function: absent",
+            ),
+            (
+                "[☕ = 0]\nfunction empty()\n"
+                "[function start]→[return]\n"
+                "[start]→[matched = 0 < empty() + 1 < 3]→[end]",
+                "function empty does not return a value",
+            ),
+            (
+                "[☕ = 0]\nfunction score() returns\n"
+                "[function start]→[return 1]\n"
+                "[start]→[matched = 0 < score(1) + 1 < 3]→[end]",
+                "expects 0 arguments; got 1",
+            ),
+        )
+        for invalid_source, message in invalid_sources:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(CompileError, message):
+                    compile_source(invalid_source, experimental_functions=True)
+
+    def test_experimental_function_calls_work_inside_logical_expressions(self):
+        source = Path(__file__).with_name("examples").joinpath(
+            "function_logical_expressions.dso",
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            "true\nfalse\ntrue\ntrue\nfalse\ntrue\n8\ntrue\ntrue\ntrue\n11\n",
+        )
+
+        invalid_sources = (
+            (
+                "[☕ = 0]\n[start]→[matched = (absent()) && (true)]→[end]",
+                "undefined function: absent",
+            ),
+            (
+                "[☕ = 0]\nfunction empty()\n"
+                "[function start]→[return]\n"
+                "[start]→[matched = (empty()) && (true)]→[end]",
+                "function empty does not return a value",
+            ),
+            (
+                "[☕ = 0]\nfunction flag() returns\n"
+                "[function start]→[return true]\n"
+                "[start]→[matched = (flag(1)) && (true)]→[end]",
+                "expects 0 arguments; got 1",
+            ),
+        )
+        for invalid_source, message in invalid_sources:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(CompileError, message):
+                    compile_source(invalid_source, experimental_functions=True)
+
+    def test_experimental_functions_work_in_predicate_builtin_arguments(self):
+        source = Path(__file__).with_name("examples").joinpath(
+            "function_predicate_arguments.dso",
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(
+            output.getvalue(),
+            "true\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\n6\n",
+        )
+
+        invalid_sources = (
+            (
+                '[☕ = 0]\n[start]→[if(containsText("x", absent()))]─[true]→[end]\n'
+                '        │\n        [false]\n        ↓\n        [end]',
+                "undefined function: absent",
+            ),
+            (
+                '[☕ = 0]\nfunction empty()\n[function start]→[return]\n'
+                '[start]→[if(containsText("x", empty()))]─[true]→[end]\n'
+                '        │\n        [false]\n        ↓\n        [end]',
+                "function empty does not return a value",
+            ),
+            (
+                '[☕ = 0]\nfunction marker(value) returns\n'
+                '[function start]→[return value]\n'
+                '[start]→[if(containsText("x", marker()))]─[true]→[end]\n'
+                '        │\n        [false]\n        ↓\n        [end]',
+                "expects 1 arguments; got 0",
+            ),
+        )
+        for invalid_source, message in invalid_sources:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(CompileError, message):
+                    compile_source(invalid_source, experimental_functions=True)
 
     def test_experimental_chirp_can_output_function_comparisons(self):
         prefix = (
@@ -5668,7 +6501,13 @@ class PrototypeTests(unittest.TestCase):
                                 self.assertEqual(result.stdout, "")
                                 self.assertIn(f":{row}:3: error:", result.stderr)
                                 self.assertIn(f"{keyword} declarations are not supported by this CLI", result.stderr)
-                                self.assertIn("Modules and user-defined functions are not implemented", result.stderr)
+                                if keyword == "function":
+                                    self.assertIn("require --experimental-functions", result.stderr)
+                                else:
+                                    self.assertIn(
+                                        "Modules and user-defined functions are not implemented",
+                                        result.stderr,
+                                    )
                                 self.assertNotIn("cannot read", result.stderr)
                                 if flags:
                                     self.assertNotIn(" | ", result.stderr)
@@ -5718,11 +6557,11 @@ class PrototypeTests(unittest.TestCase):
                         self.assertEqual(result.stderr, "")
 
             incomplete_cases = (
-                ("[☕ = 0]\n[start]→[", 10, "visible"),
-                ("[☕ = 0]\n" + "[start]" + " " * 600 + "[", 609, "truncated"),
+                ("[☕ = 0]\n[start]→[", 9, "visible"),
+                ("[☕ = 0]\n" + "[start]" + " " * 600 + "[", 608, "truncated"),
                 (
                     '[☕ = 0]\n[start]→[chirp("' + "漢" * 200,
-                    len('[start]→[chirp("' + "漢" * 200) + 1,
+                    len('[start]→[chirp("'),
                     "omitted",
                 ),
             )
@@ -5745,10 +6584,10 @@ class PrototypeTests(unittest.TestCase):
                                     self.assertNotIn("source context omitted", result.stderr)
                                 else:
                                     if context_mode == "visible":
-                                        self.assertIn(">><<", result.stderr)
-                                        self.assertIn("  2 | [start]→[>><<", result.stderr)
+                                        self.assertIn(">>[<<", result.stderr)
+                                        self.assertIn("  2 | [start]→>>[<<", result.stderr)
                                     elif context_mode == "truncated":
-                                        self.assertIn(">><<", result.stderr)
+                                        self.assertIn(">>[<<", result.stderr)
                                         source_line = result.stderr.split("  2 | ", 1)[1].split("\n", 1)[0]
                                         self.assertLessEqual(len(source_line.encode("utf-8")), 512)
                                         self.assertIn("[truncated: left]", source_line)
@@ -7460,6 +8299,35 @@ assert sys.get_int_max_str_digits() == 640
         self.assertNotIn("display coordinates use experimental width data",
                          legacy_observation.getvalue())
 
+    def test_display_cli_handles_long_indic_conjunct(self):
+        conjunct = "क्" * 16383 + "क"
+        source = f'[☕ = 0]\n[start]→[chirp("{conjunct}")]→[end]\n'
+        environment = os.environ.copy()
+        environment.pop("DRUNKSPIDER_UNICODE_DATA", None)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "long-indic-conjunct.dso"
+            path.write_text(source, encoding="utf-8")
+            for command, expected_stdout in (("check", ""), ("run", conjunct + "\n")):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(CLI),
+                        command,
+                        str(path),
+                        "--coordinate-mode",
+                        "display",
+                    ],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=environment,
+                )
+                self.assertEqual(
+                    (result.returncode, result.stdout, result.stderr),
+                    (0, expected_stdout, ""),
+                )
+
     def test_display_connections_cannot_use_continuation_cells(self):
         class FixtureWidthData:
             def display_segments(self, text):
@@ -7954,7 +8822,7 @@ assert sys.get_int_max_str_digits() == 640
                         "cannot determine display width for instruction box",
                         result.stderr,
                     )
-                    self.assertIn("U+1F3F4 U+E0067 U+E0062 U+6F22", result.stderr)
+                    self.assertIn("U+1F3F4 U+E0067 U+E0062", result.stderr)
                     self.assertNotIn("continuation cell", result.stderr)
                     self.assertNotIn("display columns", result.stderr)
                     if no_context:
@@ -8108,6 +8976,36 @@ assert sys.get_int_max_str_digits() == 640
         self.assertNotIn(">>", rendered)
         self.assertNotIn("source context omitted", rendered)
 
+    def test_unknown_display_width_reports_only_typed_failed_cluster(self):
+        source = '[☕ = 0]\n[start]→[chirp("漢A")]→[end]'
+        reason = "unexpected East Asian Width: invalid"
+
+        class FailedClusterError(ValueError):
+            def __init__(self):
+                super().__init__(reason)
+                self.cluster = "A"
+                self.reason = reason
+
+        class UnknownWidthData:
+            def display_segments(self, text):
+                if "漢A" in text:
+                    raise FailedClusterError()
+                return tuple((index, index + 1, 1) for index in range(len(text)))
+
+            def display_width(self, text):
+                return sum(width for _, _, width in self.display_segments(text))
+
+        with patch("drunkspider.load_display_width_data", return_value=UnknownWidthData()):
+            with self.assertRaises(CompileError) as raised:
+                compile_source(source, coordinate_mode="display")
+
+        diagnostic = raised.exception.diagnostics[0]
+        self.assertEqual((diagnostic.row, diagnostic.offset), (2, 9))
+        self.assertEqual(
+            diagnostic.message,
+            "cannot determine display width for instruction box (U+0041): " + reason,
+        )
+
     def test_unknown_display_width_codepoint_list_is_bounded_and_ordered(self):
         for count in (15, 16, 17):
             with self.subTest(count=count):
@@ -8219,6 +9117,33 @@ assert sys.get_int_max_str_digits() == 640
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, expected_stdout)
                 self.assertEqual(result.stderr, "")
+
+    def test_display_cli_reports_coordinates_with_bom_and_crlf(self):
+        source = "\ufeff[☕ = 0]\r\n[start]→\ufe0f[chirp(\"ok\")]→[end]\r\n"
+        environment = os.environ.copy()
+        environment.pop("DRUNKSPIDER_UNICODE_DATA", None)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bom-crlf.dso"
+            path.write_bytes(source.encode("utf-8"))
+            for command in ("check", "run"):
+                for context_args in ([], ["--no-source-context"]):
+                    with self.subTest(command=command, context_args=context_args):
+                        result = subprocess.run(
+                            [
+                                sys.executable, str(CLI), command, str(path),
+                                "--coordinate-mode", "display", *context_args,
+                            ],
+                            capture_output=True, text=True, check=False, timeout=5,
+                            env=environment,
+                        )
+                        self.assertEqual((result.returncode, result.stdout), (2, ""))
+                        self.assertIn(f"{path}:2:8: error:", result.stderr)
+                        self.assertIn("display column 8", result.stderr)
+                        self.assertIn("undefined variation U+2192 U+FE0F", result.stderr)
+                        if context_args:
+                            self.assertNotIn("  2 | ", result.stderr)
+                            self.assertNotIn(">>", result.stderr)
+                            self.assertNotIn("source context omitted", result.stderr)
 
     def test_display_cli_uses_explicit_external_unicode_data_directory(self):
         sample = ROOT / "examples" / "display-spider.dso"
@@ -8777,6 +9702,935 @@ assert sys.get_int_max_str_digits() == 640
                 )
                 self.assertEqual(execute(compile_source(source), io.StringIO()), expected_caffeine)
 
+    def test_for_loop_shadows_shared_variable_until_false_exit(self):
+        prefix = "[start]→[web count = 9]→"
+        header = "[for (count = 0; count < 3; count = count + 1)]"
+        row = prefix + header + "─[true]→[chirp(count)]→[dummy = 9]┘"
+        loop_column = len(prefix)
+        corner_column = len(row) - 1
+        source = "\n".join((
+            "[☕ = 3]",
+            " " * loop_column + "┌" + "─" * (corner_column - loop_column - 1) + "┐",
+            " " * loop_column + "↓" + " " * (corner_column - loop_column - 1) + "│",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(count)]→[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(execute(compile_source(source), output), 0)
+        self.assertEqual(output.getvalue(), "0\n1\n2\n9\n")
+        exhausted = source.replace("[☕ = 3]", "[☕ = 0]")
+        with self.assertRaisesRegex(RuntimeError_, "caffeine exhausted before for body"):
+            execute(compile_source(exhausted), io.StringIO())
+        no_iterations = source.replace("[☕ = 3]", "[☕ = 0]").replace(
+            "count < 3", "count < 0",
+        )
+        output = io.StringIO()
+        self.assertEqual(execute(compile_source(no_iterations), output), 0)
+        self.assertEqual(output.getvalue(), "9\n")
+
+    def test_for_loop_rejects_reassignment_and_out_of_scope_reads(self):
+        prefix = "[start]→"
+        header = "[for (index = 0; index < 0; index = index + 1)]"
+        loop_column = len(prefix)
+
+        def source_for(body_assignment: str, after_loop: str) -> str:
+            row = prefix + header + "─[true]→[chirp(index)]→" + body_assignment + "┘"
+            corner_column = len(row) - 1
+            return "\n".join((
+                "[☕ = 0]",
+                " " * loop_column + "┌" + "─" * (corner_column - loop_column - 1) + "┐",
+                " " * loop_column + "↓" + " " * (corner_column - loop_column - 1) + "│",
+                row,
+                " " * loop_column + "│",
+                " " * loop_column + "[false]",
+                " " * loop_column + "↓",
+                " " * loop_column + after_loop,
+            ))
+
+        with self.assertRaisesRegex(CompileError, "cannot be reassigned in its body"):
+            compile_source(source_for("[index = 9]", "[end]"))
+        with self.assertRaisesRegex(CompileError, "out of scope after the loop"):
+            compile_source(source_for("[dummy = 9]", "[chirp(index)]→[end]"))
+
+    def test_experimental_for_header_accepts_builtin_value_calls(self):
+        prefix = "[start]→[web total = 0]→"
+        header = (
+            '[for (count = toNumber("1"); count <= 2; '
+            "count = toNumber(count + 1))]"
+        )
+        row = prefix + header + "─[true]→[chirp(count)]→[total = total + count]┘"
+        loop_column = len(prefix)
+        corner_column = len(row) - 1
+        source = "\n".join((
+            "[☕ = 2]",
+            " " * loop_column + "┌" + "─" * (corner_column - loop_column - 1) + "┐",
+            " " * loop_column + "↓" + " " * (corner_column - loop_column - 1) + "│",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(total)]→[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "1\n2\n3\n")
+
+    def test_experimental_for_header_calls_user_functions_once_per_phase(self):
+        prefix = "[start]→[web calls = 0]→"
+        header = "[for (index = next(); index <= 1; index = next())]"
+        row = prefix + header + "─[true]→[chirp(index)]→[continue]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 1]",
+            "function next() returns",
+            "[function start]→[web calls = calls + 1]→[return calls]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(calls)]→[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "1\n2\n")
+
+        with self.assertRaises(CompileError):
+            compile_source(source)
+
+    def test_experimental_for_header_calls_functions_inside_addition(self):
+        prefix = "[start]→[web calls = 0]→"
+        header = "[for (index = next() + 1; index <= 2; index = next() + 1)]"
+        row = prefix + header + "─[true]→[chirp(index)]→[continue]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 1]",
+            "function next() returns",
+            "[function start]→[web calls = calls + 1]→[return calls]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(calls)]→[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "2\n2\n")
+
+    def test_experimental_for_header_calls_functions_inside_builtin_arguments(self):
+        prefix = "[start]→[web calls = 0]→"
+        header = (
+            "[for (i = length(nextText()); i < 3; "
+            "i = length(nextText()) + i)]"
+        )
+        row = prefix + header + "─[true]→[chirp(i)]→[continue]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 2]",
+            "function nextText() returns",
+            "[function start]→[web calls = calls + 1]→[return \"x\"]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(calls)]→[end]",
+        ))
+
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "1\n2\n3\n")
+
+    def test_experimental_for_header_calls_nested_user_functions_once(self):
+        prefix = "[start]→[web calls = 0]→[web steps = 0]→"
+        header = "[for (i = outer(inner()); i < 3; i = outer(inner()))]"
+        row = prefix + header + "─[true]→[chirp(i)]→[continue]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 2]",
+            "function inner() returns",
+            "[function start]→[web calls = calls + 1]→[web steps = steps + 1]→[return steps]",
+            "function outer(value) returns",
+            "[function start]→[web calls = calls + 1]→[return value]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(calls)]→[end]",
+        ))
+
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "1\n2\n6\n")
+
+    def test_experimental_for_condition_function_preserves_loop_control(self):
+        prefix = "[start]→[web calls = 0]→"
+        header = "[for (i = 0; continueUntil(i); i = i + 1)]"
+        row = prefix + header + "─[true]→[chirp(i)]→[continue]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 2]",
+            "function continueUntil(value) returns",
+            "[function start]→[web calls = calls + 1]→[return value < 2]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(calls)]→[end]",
+        ))
+
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n3\n")
+
+        break_source = source.replace("[continue]", "[break]")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(break_source, experimental_functions=True), output),
+            1,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n")
+
+    def test_experimental_for_condition_predicate_resumes_function_once(self):
+        source = (
+            Path(__file__).parent / "examples" / "for_predicate_condition.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n2\n")
+
+    def test_experimental_for_comparison_condition_short_circuits_function_once(self):
+        source = (
+            Path(__file__).parent / "examples" / "for_comparison_condition.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n3\n2\n")
+
+    def test_experimental_for_logical_condition_short_circuits_function_once(self):
+        source = (
+            Path(__file__).parent / "examples" / "for_logical_condition.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n3\n2\n")
+
+    def test_experimental_for_logical_or_condition_resumes_only_when_needed(self):
+        source = (
+            Path(__file__).parent / "examples" / "for_logical_or_condition.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n3\n1\n")
+
+    def test_experimental_for_mixed_logic_condition_resumes_and_short_circuits(self):
+        source = (
+            Path(__file__).parent / "examples" / "for_mixed_logic_condition.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n3\n2\n1\n")
+
+    def test_experimental_for_negated_function_condition_resumes_once(self):
+        source = (
+            Path(__file__).parent / "examples" / "for_negated_function_condition.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n3\n")
+
+    def test_experimental_for_false_function_condition_needs_no_caffeine(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_false_function_condition_no_caffeine.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "1\n")
+
+    def test_experimental_for_true_function_condition_fails_after_side_effect_without_caffeine(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_true_function_condition_no_caffeine.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        with self.assertRaisesRegex(RuntimeError_, "caffeine exhausted before for body"):
+            execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "1\n")
+
+    def test_experimental_for_non_boolean_condition_error_precedes_caffeine_exhaustion(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_non_boolean_function_condition_no_caffeine.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        with self.assertRaisesRegex(RuntimeError_, "condition requires a boolean value"):
+            execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "1\n")
+
+    def test_experimental_for_update_function_runs_before_caffeine_check(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_update_function_before_caffeine_error.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        with self.assertRaisesRegex(RuntimeError_, "caffeine exhausted before for body"):
+            execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "1\n2\n2\n")
+
+    def test_experimental_for_initializer_function_runs_before_zero_caffeine_check(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_initializer_function_no_caffeine.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "1\n1\n")
+
+    def test_experimental_for_initializer_function_effect_precedes_caffeine_error(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_initializer_function_before_caffeine_error.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        with self.assertRaisesRegex(RuntimeError_, "caffeine exhausted before for body"):
+            execute(compile_source(source, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "1\n")
+
+    def test_experimental_for_break_skips_update_function_and_next_caffeine(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_break_skips_update_function.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n")
+
+    def test_experimental_for_break_restores_shadowed_shared_variable(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_break_restores_shared_variable.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "99\n")
+
+    def test_experimental_for_condition_function_receives_loop_variable(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_condition_function_loop_variable_argument.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n3\n")
+
+    def test_experimental_for_condition_function_evaluates_nested_argument_calls_once(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_condition_nested_function_arguments.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n3\n3\n")
+
+    def test_experimental_for_condition_function_evaluates_default_calls_each_time(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_condition_function_default_arguments.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n3\n3\n")
+
+    def test_experimental_for_condition_explicit_argument_skips_default_call(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_condition_explicit_argument_skips_default.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n0\n3\n3\n")
+
+    def test_experimental_for_condition_and_update_functions_receive_current_value(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_condition_update_function_arguments.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n1\n3\n2\n")
+
+    def test_experimental_nested_for_break_and_continue_target_the_active_outer_loop(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_nested_break_update_scope.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "0\n0\n2\n")
+
+    def test_experimental_nested_for_continue_runs_inner_update_before_outer(self):
+        source = (
+            Path(__file__).parent
+            / "examples"
+            / "for_nested_continue_update_scope.dso"
+        ).read_text(encoding="utf-8")
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "2\n4\n2\n4\n")
+
+    def test_experimental_for_header_resumes_logical_function_calls_once(self):
+        prefix = "[start]→[web calls = 0]→"
+        header = (
+            "[for (flag = (false) || (nextFlag()); flag; "
+            "flag = (false) || (nextFlag()))]"
+        )
+        row = prefix + header + "─[true]→[chirp(flag)]→[continue]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 1]",
+            "function nextFlag() returns",
+            "[function start]→[web calls = calls + 1]→[return calls == 1]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(calls)]→[end]",
+        ))
+
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "true\n2\n")
+
+        short_circuit_source = source.replace(
+            header,
+            "[for (flag = (true) || (nextFlag()); flag; "
+            "flag = (true) && (false))]",
+        )
+        output = io.StringIO()
+        self.assertEqual(
+            execute(
+                compile_source(short_circuit_source, experimental_functions=True),
+                output,
+            ),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "true\n0\n")
+
+        invalid_return_source = source.replace(
+            "[return calls == 1]", "[return calls]",
+        )
+        with self.assertRaisesRegex(RuntimeError_, "condition requires a boolean value"):
+            execute(
+                compile_source(invalid_return_source, experimental_functions=True),
+                io.StringIO(),
+            )
+
+        for invalid_call_source in (
+            source.replace("(nextFlag())", "(missingFlag())"),
+            source.replace("(nextFlag())", "(nextFlag(true))"),
+        ):
+            with self.subTest(source=invalid_call_source):
+                with self.assertRaises(CompileError):
+                    compile_source(invalid_call_source, experimental_functions=True)
+
+    def test_experimental_for_header_resumes_comparison_function_calls_once(self):
+        prefix = "[start]→[web calls = 0]→"
+        header = (
+            "[for (flag = nextValue() == 1; flag; "
+            "flag = nextValue() == nextValue())]"
+        )
+        row = prefix + header + "─[true]→[chirp(flag)]→[continue]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 1]",
+            "function nextValue() returns",
+            "[function start]→[web calls = calls + 1]→[return calls]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(calls)]→[end]",
+        ))
+
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "true\n3\n")
+
+        short_circuit_source = source.replace("[☕ = 1]", "[☕ = 0]").replace(
+            header,
+            "[for (flag = nextValue() == 0 == nextValue(); flag; "
+            "flag = calls == 0)]",
+        )
+        output = io.StringIO()
+        self.assertEqual(
+            execute(
+                compile_source(short_circuit_source, experimental_functions=True),
+                output,
+            ),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "1\n")
+
+        for invalid_call_source in (
+            source.replace("nextValue() == 1", "missingValue() == 1"),
+            source.replace("nextValue() == 1", "nextValue(true) == 1"),
+        ):
+            with self.subTest(source=invalid_call_source):
+                with self.assertRaises(CompileError):
+                    compile_source(invalid_call_source, experimental_functions=True)
+        with self.assertRaisesRegex(
+            CompileError, "for initialization cannot read its loop variable flag",
+        ):
+            compile_source(
+                source.replace("nextValue() == 1", "nextValue() == flag", 1),
+                experimental_functions=True,
+            )
+        with self.assertRaises(CompileError):
+            compile_source(source)
+
+    def test_experimental_for_header_accepts_comparison_assignments(self):
+        prefix = "[start]→[calls = 0]→"
+        header = "[for (flag = calls == 0; flag; flag = calls == 1)]"
+        row = prefix + header + "─[true]→[chirp(flag)]→[continue]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 1]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(calls)]→[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "true\n0\n")
+
+    def test_experimental_for_header_combines_comparison_and_boolean_calls(self):
+        prefix = "[start]→[web calls = 0]→"
+        header = (
+            "[for (flag = (nextNumber() == 1) && (isEnabled()); flag; "
+            "flag = (false) || (nextNumber() == 4))]"
+        )
+        row = prefix + header + "─[true]→[chirp(flag)]→[continue]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 1]",
+            "function nextNumber() returns",
+            "[function start]→[web calls = calls + 1]→[return calls]",
+            "function isEnabled() returns",
+            "[function start]→[web calls = calls + 1]→[return true]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(calls)]→[end]",
+        ))
+
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "true\n3\n")
+
+    def test_experimental_for_header_accepts_logical_assignments(self):
+        prefix = "[start]→"
+        header = (
+            "[for (flag = (true) || (false); flag; "
+            "flag = (false) && (flag))]"
+        )
+        row = prefix + header + "─[true]→[chirp(flag)]→[continue]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 1]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "true\n")
+
+        false_source = source.replace("[☕ = 1]", "[☕ = 0]").replace(
+            "(true) || (false)", "(false) && (true)",
+        )
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(false_source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "")
+
+    def test_each_loop_snapshots_once_and_restores_shadowed_shared_variable(self):
+        prefix = "[start]→[web item = 99]→[web items = [1, 2]]→"
+        header = "[each item in items]"
+        body = "─[true]→[push(items, 3)]→[chirp(item)]→[dummy = 0]┘"
+        row = prefix + header + body
+        loop_column = len(prefix)
+        corner_column = len(row) - 1
+        source = "\n".join((
+            "[☕ = 2]",
+            " " * loop_column + "┌" + "─" * (corner_column - loop_column - 1) + "┐",
+            " " * loop_column + "↓" + " " * (corner_column - loop_column - 1) + "│",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(item)]→[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "1\n2\n99\n")
+
+        exhausted = source.replace("[☕ = 2]", "[☕ = 1]")
+        output = io.StringIO()
+        with self.assertRaisesRegex(RuntimeError_, "caffeine exhausted before each body"):
+            execute(compile_source(exhausted, experimental_functions=True), output)
+        self.assertEqual(output.getvalue(), "1\n")
+
+    def test_each_loop_evaluates_function_expression_before_iteration(self):
+        prefix = "[start]→"
+        header = "[each item in getItems()]"
+        body = "─[true]→[chirp(item)]→[end]"
+        row = prefix + header + body
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 1]",
+            "function getItems() returns",
+            "[function start]→[return [4, 5]]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "4\n")
+
+    def test_each_loop_empty_and_non_list_targets(self):
+        prefix = "[start]→[web item = 99]→"
+        header = "[each item in []]"
+        row = prefix + header + "─[true]→[chirp(item)]┘"
+        loop_column = len(prefix)
+        corner_column = len(row) - 1
+        source = "\n".join((
+            "[☕ = 0]",
+            " " * loop_column + "┌" + "─" * (corner_column - loop_column - 1) + "┐",
+            " " * loop_column + "↓" + " " * (corner_column - loop_column - 1) + "│",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(item)]→[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "99\n")
+
+        invalid_target = source.replace("item in []", "item in 10")
+        with self.assertRaisesRegex(RuntimeError_, "each target must be a list"):
+            execute(compile_source(invalid_target, experimental_functions=True), io.StringIO())
+
+    def test_each_loop_rejects_reassignment_and_out_of_scope_reads(self):
+        prefix = "[start]→"
+        header = "[each item in [1]]"
+        loop_column = len(prefix)
+
+        def source_for(
+            body_assignment: str, after_loop: str, body_value: str = "item",
+        ) -> str:
+            row = prefix + header + f"─[true]→[chirp({body_value})]→" + body_assignment + "┘"
+            corner_column = len(row) - 1
+            return "\n".join((
+                "[☕ = 1]",
+                " " * loop_column + "┌" + "─" * (corner_column - loop_column - 1) + "┐",
+                " " * loop_column + "↓" + " " * (corner_column - loop_column - 1) + "│",
+                row,
+                " " * loop_column + "│",
+                " " * loop_column + "[false]",
+                " " * loop_column + "↓",
+                " " * loop_column + after_loop,
+            ))
+
+        with self.assertRaisesRegex(CompileError, "cannot be reassigned in its body"):
+            compile_source(
+                source_for("[item = 9]", "[end]"),
+                experimental_functions=True,
+            )
+        with self.assertRaisesRegex(CompileError, "out of scope after the loop"):
+            compile_source(
+                source_for("[dummy = 9]", "[chirp(item)]→[end]"),
+                experimental_functions=True,
+            )
+        shared_read = source_for("[dummy = 9]", "[end]", "web item")
+        with self.assertRaisesRegex(
+            CompileError, "cannot be accessed as a shared variable in its body",
+        ):
+            compile_source(shared_read, experimental_functions=True)
+
+    def test_each_loop_requires_experimental_functions(self):
+        with self.assertRaisesRegex(CompileError, "each requires --experimental-functions"):
+            compile_source("[☕ = 0]\n[start]→[each item in []]─[false]→[end]")
+
+    def test_break_exits_while_without_an_extra_caffeine_charge(self):
+        prefix = "[start]→"
+        header = "[while (true)]"
+        row = prefix + header + "─[true]→[break]"
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 1]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(7)]→[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(execute(compile_source(source), output), 0)
+        self.assertEqual(output.getvalue(), "7\n")
+
+        with self.assertRaisesRegex(CompileError, "break is only valid inside a loop"):
+            compile_source("[☕ = 0]\n[start]→[break]\n[end]")
+        with self.assertRaisesRegex(CompileError, "continue is only valid inside a loop"):
+            compile_source("[☕ = 0]\n[start]→[continue]\n[end]")
+
+    def test_break_restores_for_and_each_loop_variables(self):
+        cases = (
+            (
+                "[start]→[web index = 99]→",
+                "[for (index = 0; index < 5; index = index + 1)]",
+                "[chirp(index)]→[end]",
+                False,
+            ),
+            (
+                "[start]→[web item = 99]→",
+                "[each item in [1, 2]]",
+                "[chirp(item)]→[end]",
+                True,
+            ),
+        )
+        for prefix, header, after_loop, experimental in cases:
+            with self.subTest(header=header):
+                row = prefix + header + "─[true]→[break]"
+                loop_column = len(prefix)
+                source = "\n".join((
+                    "[☕ = 1]",
+                    row,
+                    " " * loop_column + "│",
+                    " " * loop_column + "[false]",
+                    " " * loop_column + "↓",
+                    " " * loop_column + after_loop,
+                ))
+                output = io.StringIO()
+                program = compile_source(source, experimental_functions=experimental)
+                self.assertEqual(execute(program, output), 0)
+                self.assertEqual(output.getvalue(), "99\n")
+
+    def test_continue_rechecks_while_and_runs_for_update(self):
+        cases = (
+            (
+                "[☕ = 3]",
+                "[start]→[web count = 0]→",
+                "[while (count < 3)]",
+                "─[true]→[count = count + 1]→[continue]",
+                "count",
+                "3\n",
+            ),
+            (
+                "[☕ = 3]",
+                "[start]→[web count = 0]→",
+                "[for (index = 0; index < 3; index = index + 1)]",
+                "─[true]→[count = count + 1]→[continue]",
+                "count",
+                "3\n",
+            ),
+        )
+        for caffeine, prefix, header, body, output_value, expected in cases:
+            with self.subTest(header=header):
+                row = prefix + header + body
+                loop_column = len(prefix)
+                source = "\n".join((
+                    caffeine,
+                    row,
+                    " " * loop_column + "│",
+                    " " * loop_column + "[false]",
+                    " " * loop_column + "↓",
+                    " " * loop_column + f"[chirp({output_value})]→[end]",
+                ))
+                output = io.StringIO()
+                self.assertEqual(execute(compile_source(source), output), 0)
+                self.assertEqual(output.getvalue(), expected)
+
+    def test_continue_advances_each_snapshot_and_consumes_per_body(self):
+        prefix = "[start]→[web total = 0]→"
+        header = "[each item in [1, 2]]"
+        body = "─[true]→[total = total + item]→[continue]"
+        row = prefix + header + body
+        loop_column = len(prefix)
+        source = "\n".join((
+            "[☕ = 2]",
+            row,
+            " " * loop_column + "│",
+            " " * loop_column + "[false]",
+            " " * loop_column + "↓",
+            " " * loop_column + "[chirp(total)]→[end]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "3\n")
+
+    def test_nested_break_and_continue_target_the_innermost_active_loop(self):
+        prefix = "[start]→[web outer = 0]→"
+        outer_header = "[while (outer < 1)]"
+        inner_prefix = prefix + outer_header + "─[true]→"
+        inner_header = "[while (true)]"
+        inner_column = len(inner_prefix)
+        row = inner_prefix + inner_header + "─[true]→[break]"
+        source = "\n".join((
+            "[☕ = 2]",
+            row,
+            " " * len(prefix) + "│" + " " * (inner_column - len(prefix) - 1) + "│",
+            " " * len(prefix) + "[false]"
+            + " " * (inner_column - len(prefix) - len("[false]")) + "[false]",
+            " " * len(prefix) + "↓" + " " * (inner_column - len(prefix) - 1) + "↓",
+            " " * len(prefix) + "[chirp(outer)]→[end]"
+            + " " * (inner_column - len(prefix) - len("[chirp(outer)]→[end]"))
+            + "[outer = outer + 1]→[continue]",
+        ))
+        output = io.StringIO()
+        self.assertEqual(execute(compile_source(source), output), 0)
+        self.assertEqual(output.getvalue(), "1\n")
+
+    def test_function_loop_break_uses_its_own_control_scope(self):
+        source = (
+            "[☕ = 1]\n"
+            "function finish() returns\n"
+            "[function start]→[while (true)]─[true]→[break]\n"
+            "                 │\n"
+            "                 [false]\n"
+            "                 ↓\n"
+            "                 [return 4]\n"
+            "[start]→[chirp(finish())]→[end]"
+        )
+        output = io.StringIO()
+        self.assertEqual(
+            execute(compile_source(source, experimental_functions=True), output),
+            0,
+        )
+        self.assertEqual(output.getvalue(), "4\n")
+
     def test_loop_returning_from_below_with_upward_arrow(self):
         prefix = "[web count = 0]→"
         row = prefix + "[while (count < 3)]─[true]→[count = count + 1]┐"
@@ -8830,12 +10684,11 @@ assert sys.get_int_max_str_digits() == 640
     def test_map_syntax_diagnostics_point_to_box_or_character(self):
         cases = (
             ("[start]→[chirpp(1)]→[end]", 10, "unsupported or invalid box", "[start]→[>>c<<hirpp(1)]"),
-            (r'[start]→[chirp("bad\q")]→[end]', 9, "unsupported escape", "[start]→>>[<<chirp"),
             (
                 "[start]→[chirp(0)→[end]",
-                len("[start]→[chirp(0)→[end]") + 1,
+                9,
                 "expected an instruction box",
-                "[start]→[chirp(0)→[end]>><<",
+                "[start]→>>[<<chirp(0)→[end]",
             ),
             ("[start]→[end] x", 15, "unsupported map character", "[start]→[end] >>x<<"),
         )
@@ -8849,6 +10702,296 @@ assert sys.get_int_max_str_digits() == 640
             self.assertIn(f"test.dso:2:{offset}: error:", _legacy_view(rendered))
             self.assertIn(marker, _legacy_view(rendered))
             self.assertIn("code-point offset, not display cells", rendered)
+
+    def test_unterminated_string_diagnostic_points_to_opening_quote(self):
+        code = '[start]→[chirp("線")]→[chirp("not closed)]→[end]'
+        quote_index = code.rindex('"')
+        offset = quote_index + 1
+        marked = code[:quote_index] + '>>"<<' + code[quote_index + 1:]
+        for coordinate_mode in ("legacy", "display"):
+            with self.subTest(coordinate_mode=coordinate_mode):
+                with self.assertRaises(CompileError) as caught:
+                    compile_source(
+                        "[☕ = 10]\n" + code,
+                        coordinate_mode=coordinate_mode,
+                    )
+                problem = caught.exception.diagnostics[0]
+                self.assertEqual((problem.row, problem.offset), (2, offset))
+                self.assertEqual(problem.message, "expected an instruction box")
+                rendered = problem.render(
+                    Path("test.dso"), ["[☕ = 10]", code],
+                )
+                self.assertIn(f"test.dso:2:{offset}: error:", _legacy_view(rendered))
+                self.assertIn(marked, _legacy_view(rendered))
+                self.assertIn("code-point offset, not display cells", rendered)
+
+    def test_nested_box_diagnostic_points_to_inner_opening_bracket(self):
+        code = '[start]→[chirp("線")]→[web x = 1[2]]→[end]'
+        bracket_index = code.index("[2]")
+        offset = bracket_index + 1
+        marked = code[:bracket_index] + ">>[<<" + code[bracket_index + 1:]
+        for coordinate_mode in ("legacy", "display"):
+            with self.subTest(coordinate_mode=coordinate_mode):
+                with self.assertRaises(CompileError) as caught:
+                    compile_source(
+                        "[☕ = 10]\n" + code,
+                        coordinate_mode=coordinate_mode,
+                    )
+                problem = caught.exception.diagnostics[0]
+                self.assertEqual((problem.row, problem.offset), (2, offset))
+                self.assertEqual(problem.message, "expected an instruction box")
+                rendered = problem.render(
+                    Path("test.dso"), ["[☕ = 10]", code],
+                )
+                self.assertIn(f"test.dso:2:{offset}: error:", _legacy_view(rendered))
+                self.assertIn(marked, _legacy_view(rendered))
+                self.assertIn("code-point offset, not display cells", rendered)
+                compile_source(
+                    '[☕ = 10]\n[start]→[chirp("[2]")]→[end]',
+                    coordinate_mode=coordinate_mode,
+                )
+
+    def test_stray_closing_bracket_has_specific_diagnostic(self):
+        code = "[start] → [end] ]"
+        bracket_index = code.rindex("]")
+        offset = bracket_index + 1
+        marked = code[:bracket_index] + ">>]<<" + code[bracket_index + 1:]
+        for coordinate_mode in ("legacy", "display"):
+            with self.subTest(coordinate_mode=coordinate_mode):
+                with self.assertRaises(CompileError) as caught:
+                    compile_source(
+                        "[☕ = 10]\n" + code,
+                        coordinate_mode=coordinate_mode,
+                    )
+                problem = caught.exception.diagnostics[0]
+                self.assertEqual((problem.row, problem.offset), (2, offset))
+                self.assertEqual(problem.message, "unexpected closing bracket ']'")
+                self.assertEqual(problem.hint, "Remove the unmatched closing bracket.")
+                rendered = problem.render(
+                    Path("test.dso"), ["[☕ = 10]", code],
+                )
+                self.assertIn(f"test.dso:2:{offset}: error:", _legacy_view(rendered))
+                self.assertIn(marked, _legacy_view(rendered))
+                compile_source(
+                    '[☕ = 10]\n[start]→[chirp("]")]→[end]',
+                    coordinate_mode=coordinate_mode,
+                )
+
+    def test_stray_closing_parenthesis_has_specific_diagnostic(self):
+        code = "[start] → [end] )"
+        offset = len(code)
+        marked = code[:-1] + ">>)<<"
+        for coordinate_mode in ("legacy", "display"):
+            with self.subTest(coordinate_mode=coordinate_mode):
+                with self.assertRaises(CompileError) as caught:
+                    compile_source(
+                        "[☕ = 10]\n" + code,
+                        coordinate_mode=coordinate_mode,
+                    )
+                problem = caught.exception.diagnostics[0]
+                self.assertEqual((problem.row, problem.offset), (2, offset))
+                self.assertEqual(problem.message, "unexpected closing parenthesis ')'")
+                self.assertEqual(
+                    problem.hint,
+                    "Remove the unmatched closing parenthesis.",
+                )
+                rendered = problem.render(
+                    Path("test.dso"), ["[☕ = 10]", code],
+                )
+                self.assertIn(f"test.dso:2:{offset}: error:", _legacy_view(rendered))
+                self.assertIn(marked, _legacy_view(rendered))
+                compile_source(
+                    '[☕ = 10]\n[start]→[chirp(")") ]→[end]',
+                    coordinate_mode=coordinate_mode,
+                )
+
+    def test_single_quote_diagnostic_suggests_double_quotes(self):
+        code = "[start] → [end] '"
+        offset = len(code)
+        marked = code[:-1] + ">>'<<"
+        for coordinate_mode in ("legacy", "display"):
+            with self.subTest(coordinate_mode=coordinate_mode):
+                with self.assertRaises(CompileError) as caught:
+                    compile_source(
+                        "[☕ = 10]\n" + code,
+                        coordinate_mode=coordinate_mode,
+                    )
+                problem = caught.exception.diagnostics[0]
+                self.assertEqual((problem.row, problem.offset), (2, offset))
+                self.assertEqual(
+                    problem.message,
+                    "single quotes are not string delimiters",
+                )
+                self.assertEqual(
+                    problem.hint,
+                    "Use double quotes for string literals.",
+                )
+                rendered = problem.render(
+                    Path("test.dso"), ["[☕ = 10]", code],
+                )
+                self.assertIn(f"test.dso:2:{offset}: error:", _legacy_view(rendered))
+                self.assertIn(marked, _legacy_view(rendered))
+                compile_source(
+                    "[☕ = 10]\n[start]→[chirp(\"it's\")]→[end]",
+                    coordinate_mode=coordinate_mode,
+                )
+
+    def test_map_closing_and_quote_diagnostics_reach_python_cli(self):
+        examples = (
+            (
+                "[start] → [end] ]",
+                "unexpected closing bracket ']'",
+                "Remove the unmatched closing bracket.",
+            ),
+            (
+                "[start] → [end] )",
+                "unexpected closing parenthesis ')'",
+                "Remove the unmatched closing parenthesis.",
+            ),
+            (
+                "[start] → [end] '",
+                "single quotes are not string delimiters",
+                "Use double quotes for string literals.",
+            ),
+            (
+                '[start] → [chirp("線")] → [end] "',
+                "string literals must be inside an instruction box",
+                "Move the string literal inside a supported instruction box.",
+            ),
+            (
+                '[start]→[chirp("線")]→[end] xyz',
+                'unsupported map text "xyz"',
+                "Use instruction boxes, arrows, or supported wire characters; text is not skipped.",
+            ),
+            (
+                '[start]→[chirp("線")]→[end] xyz)',
+                'unsupported map text "xyz"',
+                "Use instruction boxes, arrows, or supported wire characters; text is not skipped.",
+            ),
+            (
+                '[start]→[chirp("線")]→[end] xyz// comment',
+                'unsupported map text "xyz"',
+                "Use instruction boxes, arrows, or supported wire characters; text is not skipped.",
+            ),
+            (
+                '[start]→[chirp("e\u0301")]→[end] xyz)',
+                'unsupported map text "xyz"',
+                "Use instruction boxes, arrows, or supported wire characters; text is not skipped.",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "map-diagnostic.dso"
+            for code, message, hint in examples:
+                path.write_text(
+                    "[☕ = 10]\n\n" + code + "\n",
+                    encoding="utf-8",
+                )
+                marker_index = code.index("xyz") if "xyz" in code else len(code) - 1
+                offset = marker_index + 1
+                marked = (
+                    code[:marker_index]
+                    + ">>"
+                    + code[marker_index]
+                    + "<<"
+                    + code[marker_index + 1:]
+                )
+                for coordinate_mode in ("legacy", "display"):
+                    for command in ("check", "run"):
+                        with self.subTest(
+                            code=code,
+                            coordinate_mode=coordinate_mode,
+                            command=command,
+                        ):
+                            result = subprocess.run(
+                                [
+                                    sys.executable,
+                                    str(CLI),
+                                    command,
+                                    str(path),
+                                    "--coordinate-mode",
+                                    coordinate_mode,
+                                ],
+                                capture_output=True,
+                                text=True,
+                                timeout=5,
+                                check=False,
+                            )
+                            self.assertEqual(result.returncode, 2, result.stderr)
+                            self.assertEqual(result.stdout, "")
+                            self.assertIn(
+                                f"{path}:3:{offset}: error: {message}",
+                                result.stderr,
+                            )
+                            self.assertIn(f"  3 | {marked}", result.stderr)
+                            self.assertIn(f"  hint: {hint}", result.stderr)
+
+            path.write_text(
+                "[☕ = 10]\n\n[start]→[chirp(\"it's\")]→[end]\n",
+                encoding="utf-8",
+            )
+            for coordinate_mode in ("legacy", "display"):
+                with self.subTest(
+                    code="quoted apostrophe",
+                    coordinate_mode=coordinate_mode,
+                ):
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            str(CLI),
+                            "run",
+                            str(path),
+                            "--coordinate-mode",
+                            coordinate_mode,
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    self.assertEqual(
+                        (result.returncode, result.stdout, result.stderr),
+                        (0, "it's\n", ""),
+                    )
+
+    def test_invalid_string_escape_diagnostic_points_to_backslash(self):
+        cases = (
+            (
+                r'[start]→[chirp("線")]→[chirp("漢\q")]→[end]',
+                "unsupported escape",
+            ),
+            (
+                r'[start]→[chirp("線")]→[chirp("\u{}")]→[end]',
+                "invalid Unicode escape",
+            ),
+            (
+                r'[start]→[chirp("線")]→[chirp("\u{D800}")]→[end]',
+                "Unicode escape is not a scalar value",
+            ),
+        )
+        for coordinate_mode in ("legacy", "display"):
+            for code, message in cases:
+                with self.subTest(code=code, coordinate_mode=coordinate_mode):
+                    with self.assertRaises(CompileError) as caught:
+                        compile_source(
+                            "[☕ = 10]\n" + code,
+                            coordinate_mode=coordinate_mode,
+                        )
+                    slash_index = code.index("\\")
+                    offset = slash_index + 1
+                    problem = caught.exception.diagnostics[0]
+                    self.assertEqual((problem.row, problem.offset), (2, offset))
+                    self.assertIn(message, problem.message)
+                    marked = (
+                        code[:slash_index]
+                        + ">>\\<<"
+                        + code[slash_index + 1:]
+                    )
+                    rendered = problem.render(
+                        Path("test.dso"), ["[☕ = 10]", code],
+                    )
+                    self.assertIn(f"test.dso:2:{offset}: error:", _legacy_view(rendered))
+                    self.assertIn(marked, _legacy_view(rendered))
+                    self.assertIn("code-point offset, not display cells", rendered)
 
     def test_combining_marks_do_not_extend_syntax_tokens(self):
         cases = (

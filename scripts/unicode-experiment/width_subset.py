@@ -21,11 +21,20 @@ EMOJI_ZWJ_SHA256 = "f61b5213bdf85a57741a9f903cb38d0f39a3d13be6ff4aca3b39857e859a
 VS15, VS16 = 0xFE0E, 0xFE0F
 
 
-class UnknownWidth(ValueError):
+class ClusterWidthError(ValueError):
+    """A width error that can retain the grapheme cluster that caused it."""
+
+    def __init__(self, message: str, cluster: str | None = None):
+        super().__init__(message)
+        self.cluster = cluster
+        self.reason = message
+
+
+class UnknownWidth(ClusterWidthError):
     """The example has no determined width under the experimental rules."""
 
 
-class UnsupportedCluster(ValueError):
+class UnsupportedCluster(ClusterWidthError):
     """The example is outside this experiment's supported subset."""
 
 
@@ -191,6 +200,63 @@ def indic_conjunct(points: list[int]) -> bool:
     return joins > 0
 
 
+def indic_nukta_conjunct(points: list[int]) -> bool:
+    return (
+        len(points) == 4
+        and 0x0915 <= points[0] <= 0x0939
+        and points[1:3] == [0x093C, 0x094D]
+        and 0x0915 <= points[3] <= 0x0939
+    )
+
+
+NUKTA_CONSONANT_DECOMPOSITIONS = {
+    0x0958: 0x0915,
+    0x0959: 0x0916,
+    0x095A: 0x0917,
+    0x095B: 0x091C,
+    0x095C: 0x0921,
+    0x095D: 0x0922,
+    0x095E: 0x092B,
+    0x095F: 0x092F,
+}
+
+
+def _nukta_consonant_end(points: list[int], index: int) -> int | None:
+    if index >= len(points):
+        return None
+    code = points[index]
+    if code in NUKTA_CONSONANT_DECOMPOSITIONS:
+        return index + 1
+    if (code in NUKTA_CONSONANT_DECOMPOSITIONS.values()
+            and index + 1 < len(points) and points[index + 1] == 0x093C):
+        return index + 2
+    return None
+
+
+def indic_precomposed_nukta_conjunct(points: list[int]) -> bool:
+    return (
+        len(points) == 3
+        and points[0] in NUKTA_CONSONANT_DECOMPOSITIONS
+        and points[1] == 0x094D
+        and 0x0915 <= points[2] <= 0x0939
+    )
+
+
+def indic_canonical_nukta_conjunct(points: list[int]) -> bool:
+    left_end = _nukta_consonant_end(points, 0)
+    if left_end is None or left_end >= len(points) or points[left_end] != 0x094D:
+        return False
+    right_end = _nukta_consonant_end(points, left_end + 1)
+    return right_end == len(points)
+
+
+def indic_trailing_nukta_conjunct(points: list[int]) -> bool:
+    if len(points) < 3 or not 0x0915 <= points[0] <= 0x0939 or points[1] != 0x094D:
+        return False
+    right_end = _nukta_consonant_end(points, 2)
+    return right_end == len(points)
+
+
 @dataclass(frozen=True)
 class WidthData:
     categories: list[tuple[int, int, str]]
@@ -244,6 +310,12 @@ class WidthData:
             return 2
         if indic_conjunct(points):
             return 2
+        if indic_nukta_conjunct(points):
+            return 2
+        if indic_precomposed_nukta_conjunct(points) or indic_canonical_nukta_conjunct(points):
+            return 2
+        if indic_trailing_nukta_conjunct(points):
+            return 2
         if (len(points) == 3 and 0x0915 <= points[0] <= 0x0939
                 and points[1:] == [0x094D, 0x200C]):
             return 1
@@ -286,9 +358,15 @@ class WidthData:
             if len(suffix) == 1 and suffix[0] in (VS15, VS16):
                 last_indicator = points[1] if pair else base
                 if (last_indicator, suffix[0]) not in self.variations:
-                    raise UnknownWidth(
+                    reasons = []
+                    if pair and (base, points[1]) not in self.flags:
+                        reasons.append("non-RGI flag")
+                    elif not pair:
+                        reasons.append("single regional indicator")
+                    reasons.append(
                         f"undefined variation U+{last_indicator:04X} U+{suffix[0]:04X}"
                     )
+                    raise UnknownWidth("; ".join(reasons))
                 raise UnsupportedCluster("defined regional indicator variation not supported")
             if any(has_property(self.properties, code, "Variation_Selector")
                    or property_at(self.categories, code) not in ("Mn", "Mc", "Me")
@@ -330,7 +408,14 @@ class WidthData:
         offset = 0
         for cluster in grapheme.graphemes(text):
             end = offset + len(cluster)
-            segments.append((offset, end, self.width(cluster)))
+            try:
+                width = self.width(cluster)
+            except ClusterWidthError as cause:
+                cause.cluster = cluster
+                raise
+            except ValueError as cause:
+                raise ClusterWidthError(str(cause), cluster) from cause
+            segments.append((offset, end, width))
             offset = end
         return tuple(segments)
 

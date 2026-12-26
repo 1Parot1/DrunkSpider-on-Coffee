@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[items = split("a,b", ",")]→[alias = items]→[clear(items)]→[chirp(alias)]→[nested = split("nested", ",")]→[push(items, nested)]→[chirp(items)]→[clear(alias)]→[chirp(items)]→[empty = split("", "")]→[clear(empty)]→[chirp(empty)]→[end]

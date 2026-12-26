@@ -1,0 +1,10 @@
+[☕ = 1]
+function nextNumber() returns
+[function start]→[web calls = calls + 1]→[return calls]
+function isEnabled() returns
+[function start]→[web calls = calls + 1]→[return true]
+[start]→[web calls = 0]→[for (flag = (nextNumber() == 1) && (isEnabled()); flag; flag = (false) || (nextNumber() == 4))]─[true]→[chirp(flag)]→[continue]
+                        │
+                        [false]
+                        ↓
+                        [chirp(calls)]→[end]

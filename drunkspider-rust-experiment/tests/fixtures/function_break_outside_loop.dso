@@ -1,0 +1,10 @@
+[☕ = 1]
+function stop_early()
+[function start]→[break]
+[return]
+
+[start]→[while (true)]─[true]→[break]
+         │
+         [false]
+         ↓
+         [end]

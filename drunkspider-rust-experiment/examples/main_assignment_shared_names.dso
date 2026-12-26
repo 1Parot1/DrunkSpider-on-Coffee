@@ -1,0 +1,9 @@
+[☕ = 0]
+
+function assign_count()
+[function start]→[count = 3]→[return]
+
+function increment_parameter(count) returns
+[function start]→[count = count + 1]→[return count]
+
+[start]→[assign_count()]→[chirp(count)]→[count = 7]→[chirp(count)]→[answer = increment_parameter(10)]→[chirp(answer)]→[chirp(count)]→[end]

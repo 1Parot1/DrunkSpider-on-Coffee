@@ -1,0 +1,11 @@
+[☕ = 0]
+function is_above(value, limit) returns
+[function start]→[return value > limit]
+function is_not_above(value, limit) returns
+[function start]→[return !(value > limit)]
+function is_parenthesized_above(value, limit) returns
+[function start]→[return ((value > limit))]
+function is_not_parenthesized_above(value, limit) returns
+[function start]→[return !((value > limit))]
+
+[start]→[chirp(is_above(4, 3))]→[chirp(is_above(2, 3))]→[chirp(is_not_above(2, 3))]→[chirp(is_parenthesized_above(4, 3))]→[chirp(is_not_parenthesized_above(2, 3))]→[end]

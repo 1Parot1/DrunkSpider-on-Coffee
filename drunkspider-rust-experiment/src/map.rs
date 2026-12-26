@@ -2,12 +2,15 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    Condition, ConditionError, Expression, Instruction, assignment_parts, is_identifier,
-    parse_condition, parse_expression, parse_function_call, parse_instruction,
-    parse_instruction_with_functions,
+    Condition, ConditionError, ExitLabel, Expression, FunctionParameter, Instruction,
+    assignment_parts, escape_external_content, expression_contains_function_call, is_identifier,
+    is_value_builtin_call_syntax, parse_condition, parse_direct_function_call,
+    parse_eat_instruction, parse_experimental_expression, parse_function_argument_expression,
+    parse_function_call, parse_instruction, parse_instruction_with_source_offset,
 };
 
 type Position = (isize, isize);
+const IMPLICIT_CONTROL_EXIT: usize = 2;
 
 pub(super) struct BoxNode {
     pub(super) row: isize,
@@ -19,21 +22,47 @@ pub(super) struct BoxNode {
     pub(super) exits: [Option<usize>; 2],
 }
 
-fn has_explicit_shared_target(body: &str) -> bool {
-    body.split_once('=').is_some_and(|(target, _)| {
-        let target = target.trim_matches(' ');
-        target.starts_with("web ") || target.starts_with("🕸 ")
-    })
-}
-
 pub(super) enum BoxKind {
     Start,
     End,
-    Return(Expression),
+    Return(ReturnValue),
     Instruction(Instruction),
     If(Condition),
     While(Condition),
-    Label(bool),
+    For {
+        variable: String,
+        initial: ForValue,
+        condition: Condition,
+        update: ForValue,
+    },
+    Each {
+        variable: String,
+        expression: Expression,
+    },
+    Break {
+        target: Option<usize>,
+    },
+    Continue {
+        target: Option<usize>,
+    },
+    Eat {
+        destination: String,
+        shared: bool,
+    },
+    Label(ExitLabel),
+}
+
+#[derive(Debug)]
+pub(super) enum ForValue {
+    Expression(Expression),
+    Condition(Condition),
+}
+
+pub(super) enum ReturnValue {
+    Void,
+    Expression(Expression),
+    Condition(Condition),
+    FunctionCall(String, Vec<Expression>),
 }
 
 pub(super) struct Program {
@@ -43,10 +72,14 @@ pub(super) struct Program {
     pub(super) source_lines: Vec<String>,
     pub(super) functions: HashMap<String, Function>,
     pub(super) function_order: Vec<String>,
+    pub(super) local_names: HashSet<String>,
+    pub(super) automatic_local_names: HashSet<String>,
+    pub(super) shared_names: HashSet<String>,
 }
 
 pub(super) struct Function {
-    pub(super) parameters: Vec<String>,
+    pub(super) parameters: Vec<FunctionParameter>,
+    pub(super) returns: bool,
     pub(super) program: Box<Program>,
 }
 
@@ -74,7 +107,7 @@ pub(super) enum MapError {
 }
 
 pub(super) const CYCLE_MESSAGE: &str =
-    "non-caffeine-consuming cycle; graph must be acyclic after removing while true exits";
+    "non-caffeine-consuming cycle; graph must be acyclic after removing loop true exits";
 pub(super) const START_END_MESSAGE: &str =
     "map requires exactly one [start] and at least one [end]";
 const DIAGNOSTIC_CODEPOINT_MAX_COUNT: usize = 16;
@@ -132,7 +165,10 @@ fn label_typo_candidate(content: &str) -> Option<&'static str> {
     }
 }
 
-fn command_typo_candidate(content: &str) -> Option<(&'static str, usize)> {
+fn command_typo_candidate(
+    content: &str,
+    experimental_functions: bool,
+) -> Option<(&'static str, usize)> {
     let leading = content.len() - content.trim_start_matches(' ').len();
     let rest = &content[leading..];
     let bytes = rest.as_bytes();
@@ -148,7 +184,7 @@ fn command_typo_candidate(content: &str) -> Option<(&'static str, usize)> {
     }
     let name = &bytes[..length];
     let mut found = None;
-    for candidate in ["chirp", "while", "start", "if", "end", "web"] {
+    for candidate in ["chirp", "while", "for", "start", "if", "else", "end", "web"] {
         let target = candidate.as_bytes();
         let transposed = (0..target.len() - 1).any(|i| {
             if target[i] == target[i + 1] {
@@ -166,23 +202,37 @@ fn command_typo_candidate(content: &str) -> Option<(&'static str, usize)> {
             || (name.len() == target.len() + 1
                 && (0..name.len())
                     .any(|i| target == [name[..i].as_ref(), &name[i + 1..]].concat()));
-        if !transposed && !(matches!(candidate, "chirp" | "while" | "start") && edited) {
+        if !transposed && !(matches!(candidate, "chirp" | "while" | "for" | "start") && edited) {
             continue;
         }
         let replaced = format!("{candidate}{}", &rest[length..]);
         let body = replaced.trim_matches(' ');
         let valid = match candidate {
             "start" | "end" => body == candidate,
+            "for" => parse_for_header(body, experimental_functions).is_ok(),
+            "each" => experimental_functions && parse_each_header(body).is_ok(),
             "if" | "while" => body
                 .strip_prefix(candidate)
                 .and_then(|tail| tail.trim_start_matches(' ').strip_prefix('('))
                 .and_then(|tail| tail.strip_suffix(')'))
-                .is_some_and(|condition| parse_condition(condition).is_ok()),
+                .is_some_and(|condition| {
+                    parse_condition(condition, experimental_functions).is_ok()
+                }),
             "chirp" | "web" => {
-                (candidate != "web" || replaced.starts_with("web "))
-                    && (is_numeric_instruction_box(body, false) || is_chirp_string_box(body))
-                    && parse_instruction(&format!("[{body}]"))
+                let valid_instruction = if experimental_functions {
+                    parse_instruction_with_source_offset(
+                        &format!("[{body}]"),
+                        experimental_functions,
+                    )
+                    .is_ok_and(|(_, remaining)| remaining.is_empty())
+                } else {
+                    parse_instruction(&format!("[{body}]"))
                         .is_ok_and(|(_, remaining)| remaining.is_empty())
+                };
+                (candidate != "web" || replaced.starts_with("web "))
+                    && (is_supported_instruction_box(body, experimental_functions)
+                        || is_chirp_string_box(body))
+                    && valid_instruction
             }
             _ => false,
         };
@@ -194,6 +244,199 @@ fn command_typo_candidate(content: &str) -> Option<(&'static str, usize)> {
         }
     }
     found
+}
+
+fn split_for_header(header: &str) -> Option<[&str; 3]> {
+    let mut separators = Vec::new();
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, ch) in header.char_indices() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            ';' if depth == 0 => separators.push(index),
+            _ => {}
+        }
+    }
+    if quote.is_some() || depth != 0 || separators.len() != 2 {
+        return None;
+    }
+    let [first, second] = [separators[0], separators[1]];
+    Some([
+        header[..first].trim(),
+        header[first + 1..second].trim(),
+        header[second + 1..].trim(),
+    ])
+}
+
+fn parse_for_assignment(
+    source: &str,
+    experimental_functions: bool,
+) -> Result<(String, ForValue), String> {
+    let synthetic = format!("[{source}]");
+    let (instruction, remaining) =
+        parse_instruction_with_source_offset(&synthetic, experimental_functions)
+            .map_err(|error| error.message)?;
+    if !remaining.is_empty() {
+        return Err("invalid for assignment".into());
+    }
+    match instruction {
+        Instruction::CallAssign(name, function, arguments, false, false)
+            if experimental_functions =>
+        {
+            Ok((
+                name,
+                ForValue::Expression(Expression::FunctionCall(function, arguments)),
+            ))
+        }
+        Instruction::Assign(name, expression, false, false)
+            if experimental_functions || !expression_contains_function_call(&expression) =>
+        {
+            Ok((name, ForValue::Expression(expression)))
+        }
+        Instruction::AssignCondition(name, condition, false, false)
+            if experimental_functions
+                && (condition_contains_logical_operator(&condition)
+                    || matches!(
+                        condition,
+                        Condition::Compare(_, _) | Condition::CompareWithCalls(_, _)
+                    )) =>
+        {
+            Ok((name, ForValue::Condition(condition)))
+        }
+        _ => Err("for header requires a plain variable assignment".into()),
+    }
+}
+
+fn condition_contains_logical_operator(condition: &Condition) -> bool {
+    match condition {
+        Condition::And(_) | Condition::Or(_) | Condition::Not(_) => true,
+        Condition::FunctionCall(_, _)
+        | Condition::CompareWithCalls(_, _)
+        | Condition::ValuePredicate(_)
+        | Condition::Literal(_)
+        | Condition::BooleanVariable(_)
+        | Condition::Compare(_, _) => false,
+    }
+}
+
+fn parse_for_header(
+    body: &str,
+    experimental_functions: bool,
+) -> Result<(String, ForValue, Condition, ForValue), String> {
+    let tail = body
+        .strip_prefix("for")
+        .filter(|tail| tail.starts_with(' ') || tail.starts_with('('))
+        .ok_or_else(|| "invalid for header".to_owned())?
+        .trim_start_matches(' ');
+    let header = tail
+        .strip_prefix('(')
+        .and_then(|tail| tail.strip_suffix(')'))
+        .ok_or_else(|| "invalid for header".to_owned())?;
+    let [initial, condition, update] = split_for_header(header)
+        .ok_or_else(|| "for header requires three semicolon-separated fields".to_owned())?;
+    let (variable, initial) = parse_for_assignment(initial, experimental_functions)?;
+    if variable.is_empty() || !is_identifier(&variable) {
+        return Err("invalid for control variable".into());
+    }
+    let condition = parse_condition(condition, experimental_functions)
+        .map_err(|_| "unsupported for condition".to_owned())?;
+    let (update_variable, update) = parse_for_assignment(update, experimental_functions)?;
+    if update_variable != variable {
+        return Err("for initialization and update must use the same variable".into());
+    }
+    Ok((variable, initial, condition, update))
+}
+
+fn parse_each_header(body: &str) -> Result<(String, Expression), String> {
+    let tail = body
+        .strip_prefix("each ")
+        .ok_or_else(|| "invalid each header".to_owned())?;
+    let (variable, expression) = tail
+        .split_once(" in ")
+        .ok_or_else(|| "each header requires 'in'".to_owned())?;
+    let variable = variable.trim_matches(' ');
+    if !is_identifier(variable) {
+        return Err("invalid each element variable".into());
+    }
+    let expression = expression.trim_matches(' ');
+    if expression.is_empty() {
+        return Err("each header requires an expression".into());
+    }
+    let expression =
+        parse_function_argument_expression(expression).map_err(|_| "invalid each expression")?;
+    Ok((variable.to_owned(), expression))
+}
+
+fn validate_for_scopes(
+    boxes: &[BoxNode],
+    ordered_exits: &[Vec<(usize, usize)>],
+) -> Result<(), MapError> {
+    for (loop_index, node) in boxes.iter().enumerate() {
+        let variable = match &node.kind {
+            BoxKind::For { variable, .. } | BoxKind::Each { variable, .. } => variable,
+            _ => continue,
+        };
+        let mut pending = ordered_exits[loop_index]
+            .iter()
+            .find_map(|&(exit, target)| (exit == 0).then_some(target))
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mut visited = HashSet::new();
+        while let Some(index) = pending.pop() {
+            if index == loop_index || !visited.insert(index) {
+                continue;
+            }
+            let conflict = match &boxes[index].kind {
+                BoxKind::For {
+                    variable: nested, ..
+                }
+                | BoxKind::Each {
+                    variable: nested, ..
+                } if nested == variable => Some(format!(
+                    "nested for loops cannot reuse control variable: {variable}"
+                )),
+                BoxKind::Instruction(instruction) => match instruction {
+                    Instruction::Assign(name, ..)
+                    | Instruction::AssignCondition(name, ..)
+                    | Instruction::CallAssign(name, ..)
+                        if name == variable =>
+                    {
+                        Some(format!(
+                            "for control variable cannot be assigned in its body: {variable}"
+                        ))
+                    }
+                    _ => None,
+                },
+                BoxKind::Eat { destination, .. } if destination == variable => Some(format!(
+                    "for control variable cannot be assigned in its body: {variable}"
+                )),
+                _ => None,
+            };
+            if let Some(message) = conflict {
+                return Err(MapError::Connections(vec![Diagnostic {
+                    row: boxes[index].row as usize + 2,
+                    column: boxes[index].left as usize + 1,
+                    message,
+                    hint: "Do not assign to the loop variable in its body.".into(),
+                }]));
+            }
+            pending.extend(ordered_exits[index].iter().map(|&(_, target)| target));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -240,6 +483,105 @@ fn reachable_boxes(ordered_exits: &[Vec<(usize, usize)>], start: usize) -> Vec<b
     visited
 }
 
+fn loop_body_reachability(
+    boxes: &[BoxNode],
+    exits: &[Vec<(usize, usize)>],
+    loop_index: usize,
+) -> Vec<bool> {
+    let mut visited = vec![false; boxes.len()];
+    let mut pending = exits[loop_index]
+        .iter()
+        .find_map(|&(exit, target)| (exit == 0).then_some(target))
+        .into_iter()
+        .collect::<Vec<_>>();
+    while let Some(index) = pending.pop() {
+        if index == loop_index || visited[index] {
+            continue;
+        }
+        visited[index] = true;
+        pending.extend(exits[index].iter().map(|&(_, target)| target));
+    }
+    visited
+}
+
+fn resolve_loop_controls(
+    boxes: &mut [BoxNode],
+    exits: &[Vec<(usize, usize)>],
+) -> (Vec<Vec<(usize, usize)>>, Vec<Diagnostic>) {
+    let loop_indices = boxes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| {
+            matches!(
+                node.kind,
+                BoxKind::While(_) | BoxKind::For { .. } | BoxKind::Each { .. }
+            )
+            .then_some(index)
+        })
+        .collect::<Vec<_>>();
+    let body_reachability = loop_indices
+        .iter()
+        .map(|&index| (index, loop_body_reachability(boxes, exits, index)))
+        .collect::<HashMap<_, _>>();
+    let mut errors = Vec::new();
+    for (index, node) in boxes.iter_mut().enumerate() {
+        let is_break = matches!(node.kind, BoxKind::Break { .. });
+        let is_continue = matches!(node.kind, BoxKind::Continue { .. });
+        if !is_break && !is_continue {
+            continue;
+        }
+        let candidates = loop_indices
+            .iter()
+            .copied()
+            .filter(|loop_index| body_reachability[loop_index][index])
+            .collect::<Vec<_>>();
+        let target = candidates.iter().copied().max_by_key(|candidate| {
+            candidates
+                .iter()
+                .filter(|&&other| body_reachability[&other][*candidate])
+                .count()
+        });
+        let Some(target) = target else {
+            let keyword = if is_break { "break" } else { "continue" };
+            errors.push(Diagnostic {
+                row: node.row as usize + 2,
+                column: node.left as usize + 1,
+                message: format!("{keyword} is only valid inside a loop"),
+                hint: "".into(),
+            });
+            continue;
+        };
+        match &mut node.kind {
+            BoxKind::Break {
+                target: loop_target,
+            }
+            | BoxKind::Continue {
+                target: loop_target,
+            } => *loop_target = Some(target),
+            _ => unreachable!("only loop controls are resolved"),
+        }
+    }
+    let mut flow_exits = exits.to_vec();
+    for (index, node) in boxes.iter().enumerate() {
+        match node.kind {
+            BoxKind::Break {
+                target: Some(target),
+            } => {
+                let after_loop = exits[target]
+                    .iter()
+                    .find_map(|&(exit, destination)| (exit == 1).then_some(destination))
+                    .expect("validated loops have a false exit");
+                flow_exits[index].push((IMPLICIT_CONTROL_EXIT, after_loop));
+            }
+            BoxKind::Continue {
+                target: Some(target),
+            } => flow_exits[index].push((IMPLICIT_CONTROL_EXIT, target)),
+            _ => {}
+        }
+    }
+    (flow_exits, errors)
+}
+
 fn ports(wire: char) -> Option<[Position; 2]> {
     match wire {
         '─' => Some([(0, -1), (0, 1)]),
@@ -271,12 +613,13 @@ fn map_character_repr(ch: char) -> String {
     }
 }
 
-fn box_end(input: &str) -> Option<usize> {
+pub(super) fn box_end(input: &str) -> Option<usize> {
     let mut chars = input.char_indices();
     if chars.next()?.1 != '[' {
         return None;
     }
     let mut quoted = false;
+    let mut depth = 1usize;
     while let Some((index, ch)) = chars.next() {
         if quoted {
             match ch {
@@ -289,8 +632,13 @@ fn box_end(input: &str) -> Option<usize> {
         } else {
             match ch {
                 '"' => quoted = true,
-                '[' => return None,
-                ']' => return Some(index),
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(index);
+                    }
+                }
                 _ => {}
             }
         }
@@ -298,31 +646,50 @@ fn box_end(input: &str) -> Option<usize> {
     None
 }
 
-fn box_is_incomplete_at_line_end(input: &str) -> bool {
-    let mut depth = 0usize;
+fn box_error_source_offset(input: &str) -> Option<usize> {
+    let mut chars = input.char_indices();
+    if chars.next()?.1 != '[' {
+        return None;
+    }
+    let mut depth = 1usize;
     let mut quoted = false;
-    let mut escaped = false;
-    for ch in input.chars() {
+    let mut quote_start = None;
+    let mut nested_start = None;
+    while let Some((index, ch)) = chars.next() {
         if quoted {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                quoted = false;
+            match ch {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => {
+                    quoted = false;
+                    quote_start = None;
+                }
+                _ => {}
             }
-        } else if ch == '"' {
-            quoted = true;
-        } else if ch == '[' {
-            depth += 1;
-        } else if ch == ']' {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                return false;
+        } else {
+            match ch {
+                '"' => {
+                    quoted = true;
+                    quote_start = Some(index);
+                }
+                '[' => {
+                    if nested_start.is_none() {
+                        nested_start = Some(index);
+                    }
+                    depth += 1;
+                }
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return nested_start;
+                    }
+                }
+                _ => {}
             }
         }
     }
-    depth > 0
+    if quoted { quote_start } else { None }
 }
 
 fn is_chirp_string_box(body: &str) -> bool {
@@ -350,8 +717,17 @@ fn is_chirp_string_box(body: &str) -> bool {
     false
 }
 
-fn is_numeric_instruction_box(body: &str, experimental_functions: bool) -> bool {
+fn is_supported_instruction_box(body: &str, experimental_functions: bool) -> bool {
     let body = body.trim_matches(' ');
+    if body == "else" {
+        return true;
+    }
+    if matches!(body, "break" | "continue") {
+        return true;
+    }
+    if experimental_functions && parse_eat_instruction(body).ok().flatten().is_some() {
+        return true;
+    }
     let is_value = |value: &str| {
         let value = value.trim_matches(' ');
         (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
@@ -361,13 +737,37 @@ fn is_numeric_instruction_box(body: &str, experimental_functions: bool) -> bool 
         .strip_prefix("chirp(")
         .and_then(|value| value.strip_suffix(')'))
     {
-        return is_value(value);
+        return if experimental_functions {
+            parse_condition(value, true).is_ok()
+                || parse_function_call(value).is_ok_and(|call| call.is_some())
+                || parse_experimental_expression(value).is_ok()
+                || parse_function_argument_expression(value).is_ok()
+        } else {
+            is_value(value)
+        };
+    }
+    if experimental_functions
+        && (parse_function_call(body).is_ok_and(|call| call.is_some())
+            || is_value_builtin_call_syntax(body))
+    {
+        return true;
+    }
+    if experimental_functions
+        && let Some((target, value)) = body.split_once('=')
+        && parse_experimental_expression(target.trim_matches(' '))
+            .is_ok_and(|expression| matches!(expression, super::Expression::Index(..)))
+    {
+        return parse_experimental_expression(value.trim_matches(' ')).is_ok()
+            || parse_function_argument_expression(value.trim_matches(' ')).is_ok();
     }
     let Some((_, expression)) = assignment_parts(body) else {
         return false;
     };
-    if experimental_functions && parse_function_call(expression).is_ok_and(|call| call.is_some()) {
-        return true;
+    if experimental_functions {
+        return parse_function_call(expression).is_ok_and(|call| call.is_some())
+            || parse_condition(expression, true).is_ok()
+            || parse_experimental_expression(expression).is_ok()
+            || parse_function_argument_expression(expression).is_ok();
     }
     match expression.split_once('+') {
         Some((left, right)) => is_value(left) && is_value(right),
@@ -377,10 +777,258 @@ fn is_numeric_instruction_box(body: &str, experimental_functions: bool) -> bool 
 
 #[cfg(test)]
 mod tests {
+    use super::super::Value;
     use super::{
-        BoxKind, BoxNode, MapError, box_at, box_end, compile_map, horizontal_adjacent,
-        map_character_repr, reachable_boxes,
+        BoxKind, BoxNode, Expression, ForValue, MapError, box_at, box_end, compile_map,
+        horizontal_adjacent, map_character_repr, parse_condition, parse_each_header,
+        parse_for_header, reachable_boxes, validate_for_scopes,
     };
+
+    #[test]
+    fn parses_for_headers_and_rejects_mismatched_updates() {
+        let (variable, initial, condition, update) =
+            parse_for_header("for (i = 1; i <= 5; i = i + 1)", false).unwrap();
+        assert_eq!(variable, "i");
+        assert!(format!("{initial:?}").contains("Integer(\"1\")"));
+        assert!(format!("{condition:?}").contains("LessEqual"));
+        assert!(format!("{update:?}").contains("Variable(\"i\")"));
+        assert!(parse_for_header("for (i = length(\"abc\"); i <= 5; i = i + 1)", true).is_ok());
+        let (_, initial, _, update) =
+            parse_for_header("for (i = first(); i <= 5; i = next(i))", true).unwrap();
+        assert!(
+            matches!(initial, ForValue::Expression(Expression::FunctionCall(name, _)) if name == "first")
+        );
+        assert!(
+            matches!(update, ForValue::Expression(Expression::FunctionCall(name, _)) if name == "next")
+        );
+        let (_, initial, _, _) =
+            parse_for_header("for (i = 1 + step(); i < 5; i = i + 1)", true).unwrap();
+        assert!(format!("{initial:?}").contains("FunctionCall(\"step\""));
+        assert!(parse_for_header("for (i = 1; i < 5; i = next(i) + 1)", true).is_ok());
+        assert!(parse_for_header("for (i = first(); i <= 5; i = next(i))", false).is_err());
+
+        for invalid in [
+            "for (i = 1; i < 5; j = j + 1)",
+            "for (i = 1; i < 5; i + 1)",
+            "for (i = 1; i < 5)",
+            "for (web i = first(); i < 5; i = next(i))",
+            "for (i = first(); i < 5; local i = next(i))",
+        ] {
+            assert!(parse_for_header(invalid, true).is_err(), "{invalid}");
+        }
+
+        assert!(
+            parse_for_header(
+                "for (flag = (true) || (false); flag; flag = (false) && (flag))",
+                true
+            )
+            .is_ok()
+        );
+        assert!(
+            parse_for_header(
+                "for (flag = (true) || (should_continue()); flag; flag = (false) && (flag))",
+                true
+            )
+            .is_ok()
+        );
+        assert!(
+            parse_for_header(
+                "for (flag = (false) || (initial_flag()); flag; other = (true) && (update_flag()))",
+                true
+            )
+            .is_err(),
+            "logical function-call assignments must still use the same control variable"
+        );
+        assert!(
+            parse_for_header(
+                "for (flag = (true) || (false); flag; other = (false) && (flag))",
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            parse_for_header(
+                "for (flag = (true) || (false); flag; flag = (false) && (flag))",
+                false
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parses_each_headers_and_rejects_invalid_targets() {
+        let (variable, expression) = parse_each_header("each item in values").unwrap();
+        assert_eq!(variable, "item");
+        assert!(format!("{expression:?}").contains("Variable(\"values\")"));
+        assert!(
+            format!(
+                "{:?}",
+                parse_each_header("each item in copyList(values)")
+                    .unwrap()
+                    .1
+            )
+            .contains("CopyList")
+        );
+        for invalid in [
+            "each in values",
+            "each item values",
+            "each item in",
+            "each 2item in values",
+            "each item in )",
+        ] {
+            assert!(parse_each_header(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn parses_for_branch_exits_and_rejects_body_control_variable_assignment() {
+        let valid = [
+            "[start]→[for (i = 1; i <= 1; i = i + 1)]─[true]→[end]",
+            "        │",
+            "        [false]",
+            "        ↓",
+            "        [end]",
+        ];
+        let mut warnings = Vec::new();
+        if let Err(error) = compile_map(&valid, &mut warnings) {
+            panic!("{error:?}");
+        }
+
+        let invalid = [
+            "[start]→[for (i = 1; i <= 1; i = i + 1)]─[true]→[i = i + 1]→[end]",
+            "        │",
+            "        [false]",
+            "        ↓",
+            "        [end]",
+        ];
+        let mut warnings = Vec::new();
+        let error = match compile_map(&invalid, &mut warnings) {
+            Ok(_) => panic!("expected for scope validation error"),
+            Err(error) => error,
+        };
+        let MapError::Connections(diagnostics) = error else {
+            panic!("expected for scope validation error");
+        };
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("for control variable")),
+            "{diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn for_loop_accepts_an_initial_input_and_one_return_input() {
+        let for_box = "[for (i = 1; i <= 3; i = i + 1)]";
+        let prefix = "[start]→[web count = 0]→";
+        let for_column = prefix.chars().count();
+        let row = format!("{prefix}{for_box}─[true]→[chirp(i)]→[count = count + 1]┘");
+        let return_column = row.chars().position(|ch| ch == '┘').unwrap();
+        let top = format!(
+            "{}┌{}┐",
+            " ".repeat(for_column),
+            "─".repeat(return_column - for_column - 1)
+        );
+        let return_stem = format!(
+            "{}↓{}│",
+            " ".repeat(for_column),
+            " ".repeat(return_column - for_column - 1)
+        );
+        let rows = [
+            top,
+            return_stem,
+            row,
+            format!("{}│", " ".repeat(for_column)),
+            format!("{}[false]", " ".repeat(for_column)),
+            format!("{}↓", " ".repeat(for_column)),
+            format!("{}[end]", " ".repeat(for_column)),
+        ];
+        let row_refs = rows.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut warnings = Vec::new();
+        if let Err(error) = compile_map(&row_refs, &mut warnings) {
+            panic!("{error:?}");
+        }
+    }
+
+    #[test]
+    fn nested_for_loops_cannot_reuse_the_outer_control_variable() {
+        let for_node = |variable: &str| BoxNode {
+            row: 0,
+            left: 0,
+            right: 0,
+            grid_left: 0,
+            grid_right: 0,
+            kind: BoxKind::For {
+                variable: variable.into(),
+                initial: ForValue::Expression(Expression::Value(Value::Integer("0".into()))),
+                condition: parse_condition("true", false).unwrap(),
+                update: ForValue::Expression(Expression::Value(Value::Integer("1".into()))),
+            },
+            exits: [None, None],
+        };
+        let terminal_node = || BoxNode {
+            row: 0,
+            left: 0,
+            right: 0,
+            grid_left: 0,
+            grid_right: 0,
+            kind: BoxKind::End,
+            exits: [None, None],
+        };
+        let exits = vec![vec![(0, 1), (1, 3)], vec![(0, 2), (1, 3)], vec![], vec![]];
+        let same_name = vec![
+            for_node("i"),
+            for_node("i"),
+            terminal_node(),
+            terminal_node(),
+        ];
+        let error = validate_for_scopes(&same_name, &exits).unwrap_err();
+        let MapError::Connections(diagnostics) = error else {
+            panic!("expected nested for scope validation error");
+        };
+        assert!(
+            diagnostics[0]
+                .message
+                .contains("nested for loops cannot reuse"),
+            "{diagnostics:?}"
+        );
+
+        let different_name = vec![
+            for_node("i"),
+            for_node("j"),
+            terminal_node(),
+            terminal_node(),
+        ];
+        assert!(validate_for_scopes(&different_name, &exits).is_ok());
+
+        let nested_each = vec![
+            for_node("item"),
+            BoxNode {
+                row: 0,
+                left: 0,
+                right: 0,
+                grid_left: 0,
+                grid_right: 0,
+                kind: BoxKind::Each {
+                    variable: "item".into(),
+                    expression: Expression::Value(Value::Variable("items".into())),
+                },
+                exits: [None, None],
+            },
+            terminal_node(),
+            terminal_node(),
+        ];
+        let error = validate_for_scopes(&nested_each, &exits).unwrap_err();
+        let MapError::Connections(diagnostics) = error else {
+            panic!("expected nested loop scope validation error");
+        };
+        assert!(
+            diagnostics[0]
+                .message
+                .contains("nested for loops cannot reuse"),
+            "{diagnostics:?}"
+        );
+    }
 
     #[test]
     fn reachable_boxes_follow_all_edges_and_terminate_on_cycles() {
@@ -504,17 +1152,12 @@ mod tests {
 
     #[test]
     fn box_scanner_respects_quotes_and_brackets() {
-        for input in [
-            "[",
-            "[foo[bar]]",
-            "[chirp(\"hello)]",
-            "[chirp(\"x\\",
-            "[a = 1",
-        ] {
+        for input in ["[", "[chirp(\"hello)]", "[chirp(\"x\\", "[a = 1"] {
             assert_eq!(box_end(input), None, "{input}");
         }
         for input in [
             "[start]→[end]",
+            "[foo[bar]]→[end]",
             "[chirp(\"[x]\")]→[end]",
             r#"[chirp("x\"[y]")]→[end]"#,
             r#"[chirp("x\\")]→[end]"#,
@@ -638,13 +1281,15 @@ fn compile_map_with_mode(
             let ch = rest.chars().next().ok_or("invalid map position")?;
             if ch == '[' {
                 let end = box_end(rest).ok_or_else(|| {
+                    let column = match box_error_source_offset(rest) {
+                        Some(offset) => {
+                            line[..byte].chars().count() + rest[..offset].chars().count() + 1
+                        }
+                        None => line[..byte].chars().count() + 1,
+                    };
                     MapError::Connections(vec![Diagnostic {
                         row: row + 2,
-                        column: if box_is_incomplete_at_line_end(rest) {
-                            line.chars().count() + 1
-                        } else {
-                            column + 1
-                        },
+                        column,
                         message: "expected an instruction box".into(),
                         hint: "Check matching brackets and string quotes.".into(),
                     }])
@@ -666,12 +1311,32 @@ fn compile_map_with_mode(
                     }
                     Some(("end", end)) => (BoxKind::End, &rest[end + 1..]),
                     Some(("true", end)) if &rest[1..end] == "true" => {
-                        (BoxKind::Label(true), &rest[end + 1..])
+                        (BoxKind::Label(ExitLabel::True), &rest[end + 1..])
                     }
                     Some(("false", end)) if &rest[1..end] == "false" => {
-                        (BoxKind::Label(false), &rest[end + 1..])
+                        (BoxKind::Label(ExitLabel::False), &rest[end + 1..])
                     }
-                    Some(("true" | "false", _)) => {
+                    Some(("input", end)) if experimental_functions && &rest[1..end] == "input" => {
+                        (BoxKind::Label(ExitLabel::Input), &rest[end + 1..])
+                    }
+                    Some(("done", end)) if experimental_functions && &rest[1..end] == "done" => {
+                        (BoxKind::Label(ExitLabel::Done), &rest[end + 1..])
+                    }
+                    Some(("true" | "false", end)) => {
+                        let body = &rest[1..end];
+                        let offset = if body.starts_with(' ') {
+                            1
+                        } else {
+                            1 + body.trim_end_matches(' ').len()
+                        };
+                        return Err(MapError::Connections(vec![Diagnostic {
+                            row: row + 2,
+                            column: column + offset + 1,
+                            message: "exit labels cannot contain padding spaces".into(),
+                            hint: "Remove the spaces around the exit label.".into(),
+                        }]));
+                    }
+                    Some(("input" | "done", end)) if experimental_functions => {
                         let body = &rest[1..end];
                         let offset = if body.starts_with(' ') {
                             1
@@ -687,11 +1352,63 @@ fn compile_map_with_mode(
                     }
                     Some((body, end))
                         if body
-                            .strip_prefix("if")
+                            .strip_prefix("for")
+                            .is_some_and(|tail| tail.trim_start_matches(' ').starts_with('(')) =>
+                    {
+                        let (variable, initial, condition, update) =
+                            parse_for_header(body, experimental_functions).map_err(|message| {
+                                box_error(if message == "unsupported for condition" {
+                                    message
+                                } else {
+                                    format!("unsupported or invalid box [{body}]")
+                                })
+                            })?;
+                        (
+                            BoxKind::For {
+                                variable,
+                                initial,
+                                condition,
+                                update,
+                            },
+                            &rest[end + 1..],
+                        )
+                    }
+                    Some((body, end)) if body.starts_with("each") => {
+                        if !experimental_functions {
+                            return Err(MapError::Connections(vec![Diagnostic {
+                                row: row + 2,
+                                column: column + 1,
+                                message: "each requires --experimental-functions".into(),
+                                hint: "Check the box syntax and the prototype's supported instructions."
+                                    .into(),
+                            }]));
+                        }
+                        let (variable, expression) =
+                            parse_each_header(body).map_err(|message| {
+                                box_error(if message == "invalid each expression" {
+                                    message
+                                } else {
+                                    format!("unsupported or invalid box [{body}]")
+                                })
+                            })?;
+                        (
+                            BoxKind::Each {
+                                variable,
+                                expression,
+                            },
+                            &rest[end + 1..],
+                        )
+                    }
+                    Some((body, end))
+                        if body
+                            .strip_prefix("else if")
+                            .or_else(|| body.strip_prefix("if"))
                             .or_else(|| body.strip_prefix("while"))
                             .is_some_and(|s| s.trim_start_matches(' ').starts_with('(')) =>
                     {
-                        let (name, tail) = if let Some(tail) = body.strip_prefix("if") {
+                        let (name, tail) = if let Some(tail) = body.strip_prefix("else if") {
+                            ("if", tail)
+                        } else if let Some(tail) = body.strip_prefix("if") {
                             ("if", tail)
                         } else {
                             (
@@ -707,14 +1424,17 @@ fn compile_map_with_mode(
                             .ok_or_else(|| {
                                 box_error(format!("unsupported or invalid box [{body}]"))
                             })?;
-                        let condition = parse_condition(condition).map_err(|error| {
-                            box_error(match error {
-                                ConditionError::Syntax => format!("unsupported {name} condition"),
-                                ConditionError::IntegerTooLarge => {
-                                    "integer literal exceeds 34 significant digits".into()
-                                }
-                            })
-                        })?;
+                        let condition = parse_condition(condition, experimental_functions)
+                            .map_err(|error| {
+                                box_error(match error {
+                                    ConditionError::Syntax => {
+                                        format!("unsupported {name} condition")
+                                    }
+                                    ConditionError::IntegerTooLarge => {
+                                        "integer literal exceeds 34 significant digits".into()
+                                    }
+                                })
+                            })?;
                         let kind = if name == "if" {
                             BoxKind::If(condition)
                         } else {
@@ -733,22 +1453,29 @@ fn compile_map_with_mode(
                             .expect("return prefix was checked")
                             .trim_matches(' ');
                         if expression.is_empty() {
-                            return Err(box_error(
-                                "numeric functions require a return value".into(),
-                            ));
+                            (BoxKind::Return(ReturnValue::Void), &rest[end + 1..])
+                        } else {
+                            let value = if let Ok(Some((name, arguments))) =
+                                parse_direct_function_call(expression)
+                            {
+                                ReturnValue::FunctionCall(name, arguments)
+                            } else {
+                                match parse_function_argument_expression(expression) {
+                                    Ok(expression) => ReturnValue::Expression(expression),
+                                    Err(expression_error) => {
+                                        match parse_condition(expression, true) {
+                                            Ok(condition) => ReturnValue::Condition(condition),
+                                            Err(_) => return Err(box_error(expression_error)),
+                                        }
+                                    }
+                                }
+                            };
+                            (BoxKind::Return(value), &rest[end + 1..])
                         }
-                        let expression = parse_expression(expression).map_err(box_error)?;
-                        (BoxKind::Return(expression), &rest[end + 1..])
                     }
                     _ => {
                         let body = &rest[1..end];
-                        if function_map && has_explicit_shared_target(body) {
-                            return Err(box_error(
-                                "explicit shared-variable assignments are not supported by this function subset"
-                                    .into(),
-                            ));
-                        }
-                        if !is_numeric_instruction_box(body, experimental_functions)
+                        if !is_supported_instruction_box(body, experimental_functions)
                             && !is_chirp_string_box(body)
                         {
                             if let Some(candidate) = label_typo_candidate(body) {
@@ -762,7 +1489,9 @@ fn compile_map_with_mode(
                                     .into(),
                                 }]));
                             }
-                            if let Some((candidate, offset)) = command_typo_candidate(body) {
+                            if let Some((candidate, offset)) =
+                                command_typo_candidate(body, experimental_functions)
+                            {
                                 return Err(MapError::Connections(vec![Diagnostic {
                                     row: row + 2,
                                     column: column + offset + 2,
@@ -776,21 +1505,51 @@ fn compile_map_with_mode(
                                     .into(),
                                 }]));
                             }
+                            if let Some(offset) = box_error_source_offset(rest) {
+                                return Err(MapError::Connections(vec![Diagnostic {
+                                    row: row + 2,
+                                    column: line[..byte].chars().count()
+                                        + rest[..offset].chars().count()
+                                        + 1,
+                                    message: "expected an instruction box".into(),
+                                    hint: "Check matching brackets and string quotes.".into(),
+                                }]));
+                            }
                             return Err(box_error(format!(
                                 "unsupported or invalid box [{}]",
                                 body.trim_matches(' ')
                             )));
                         }
                         let (instruction, after) =
-                            parse_instruction_with_functions(rest, experimental_functions)
+                            parse_instruction_with_source_offset(rest, experimental_functions)
                                 .map_err(|error| {
-                                    box_error(error.replacen(
+                                    let message = error.message.replacen(
                                         "unsupported string escape: ",
                                         "unsupported escape: ",
                                         1,
-                                    ))
+                                    );
+                                    if let Some(byte_offset) = error.source_byte_offset {
+                                        return MapError::Connections(vec![Diagnostic {
+                                            row: row + 2,
+                                            column: line[..byte].chars().count()
+                                                + rest[..byte_offset].chars().count()
+                                                + 1,
+                                            message,
+                                            hint: "Check the box syntax and the prototype's supported instructions.".into(),
+                                        }]);
+                                    }
+                                    box_error(message)
                                 })?;
-                        (BoxKind::Instruction(instruction), after)
+                        let kind = match instruction {
+                            Instruction::Eat(destination, shared) => BoxKind::Eat {
+                                destination,
+                                shared,
+                            },
+                            Instruction::Break => BoxKind::Break { target: None },
+                            Instruction::Continue => BoxKind::Continue { target: None },
+                            instruction => BoxKind::Instruction(instruction),
+                        };
+                        (kind, after)
                     }
                 };
                 let content = &rest[..rest.len() - after.len()];
@@ -799,12 +1558,16 @@ fn compile_map_with_mode(
                     Some(measure) => match measure(content) {
                         Ok(segments) => Some(segments),
                         Err(error) => {
-                            let points = format_codepoints(content);
+                            let points = error
+                                .cluster
+                                .as_deref()
+                                .map_or_else(|| format_codepoints(content), format_codepoints);
                             width_errors.push(Diagnostic {
                                 row: row + 2,
                                 column: column + 1,
                                 message: format!(
-                                    "cannot determine display width for instruction box ({points}): {error}"
+                                    "cannot determine display width for instruction box ({points}): {}",
+                                    error.reason
                                 ),
                                 hint: "Use only clusters supported by the experimental Unicode 18.0 width rules.".into(),
                             });
@@ -882,16 +1645,17 @@ fn compile_map_with_mode(
                     .filter(|selector| matches!(selector, '\u{fe0e}' | '\u{fe0f}'))
             {
                 let cluster = format!("{ch}{selector}");
-                if let Err(reason) = measure(&cluster)
-                    && reason.starts_with("undefined variation ")
+                if let Err(error) = measure(&cluster)
+                    && error.reason.starts_with("undefined variation ")
                 {
                     let points = format_codepoints(&cluster);
                     return Err(MapError::Connections(vec![Diagnostic {
                         row: row + 2,
                         column: column + 1,
                         message: format!(
-                            "road symbols must be standalone grapheme clusters; display column {}; sequence {points}; {reason}",
-                            grid_column + 1
+                            "road symbols must be standalone grapheme clusters; display column {}; sequence {points}; {}",
+                            grid_column + 1,
+                            error.reason
                         ),
                         hint: "Use a standalone road symbol without a variation selector.".into(),
                     }]));
@@ -912,9 +1676,50 @@ fn compile_map_with_mode(
                             "comments must be on their own line".into(),
                             "Move // and its text to a separate line; comment lines cannot bridge path gaps.",
                         )
-                    } else {
+                    } else if ch == ']' {
                         (
-                            format!("unsupported map character {}", map_character_repr(ch)),
+                            "unexpected closing bracket ']'".into(),
+                            "Remove the unmatched closing bracket.",
+                        )
+                    } else if ch == ')' {
+                        (
+                            "unexpected closing parenthesis ')'".into(),
+                            "Remove the unmatched closing parenthesis.",
+                        )
+                    } else if ch == '\'' {
+                        (
+                            "single quotes are not string delimiters".into(),
+                            "Use double quotes for string literals.",
+                        )
+                    } else if ch == '"' {
+                        (
+                            "string literals must be inside an instruction box".into(),
+                            "Move the string literal inside a supported instruction box.",
+                        )
+                    } else {
+                        let mut run_end = ch.len_utf8();
+                        for (offset, next_char) in rest.char_indices().skip(1) {
+                            if next_char == ' '
+                                || matches!(
+                                    next_char,
+                                    '[' | ']' | ')' | '\'' | '"' | '→' | '←' | '↓' | '↑'
+                                )
+                                || ports(next_char).is_some()
+                                || rest[offset..].starts_with("//")
+                            {
+                                break;
+                            }
+                            run_end = offset + next_char.len_utf8();
+                        }
+                        let run = &rest[..run_end];
+                        let message = if run.chars().count() > 1 {
+                            let (safe_run, _) = escape_external_content(run);
+                            format!("unsupported map text \"{safe_run}\"")
+                        } else {
+                            format!("unsupported map character {}", map_character_repr(ch))
+                        };
+                        (
+                            message,
                             "Use instruction boxes, arrows, or supported wire characters; text is not skipped.",
                         )
                     };
@@ -995,7 +1800,11 @@ fn compile_map_with_mode(
     for node in &boxes {
         if matches!(
             node.kind,
-            BoxKind::If(_) | BoxKind::While(_) | BoxKind::Label(_)
+            BoxKind::If(_)
+                | BoxKind::While(_)
+                | BoxKind::For { .. }
+                | BoxKind::Eat { .. }
+                | BoxKind::Label(_)
         ) {
             check_column((node.row, node.grid_left))?;
         }
@@ -1186,19 +1995,52 @@ fn compile_map_with_mode(
             position = step(stem, reverse);
             check_column(position)?;
             source = box_at(position)
-                .filter(|&owner| matches!(boxes[owner].kind, BoxKind::If(_) | BoxKind::While(_)))
+                .filter(|&owner| {
+                    matches!(
+                        boxes[owner].kind,
+                        BoxKind::If(_)
+                            | BoxKind::While(_)
+                            | BoxKind::For { .. }
+                            | BoxKind::Each { .. }
+                            | BoxKind::Eat { .. }
+                    )
+                })
                 .ok_or_else(|| {
                     path_error(
                         label_position,
-                        "exit label must belong to a while or if box".into(),
+                        match label {
+                            ExitLabel::True | ExitLabel::False => {
+                                "exit label must belong to a for, each, while, or if box".into()
+                            }
+                            ExitLabel::Input | ExitLabel::Done => {
+                                "exit label must belong to an eat box".into()
+                            }
+                        },
                         "",
                     )
                 })?;
+            let compatible = matches!(
+                (&boxes[source].kind, label),
+                (
+                    BoxKind::If(_) | BoxKind::While(_) | BoxKind::For { .. } | BoxKind::Each { .. },
+                    ExitLabel::True | ExitLabel::False
+                ) | (BoxKind::Eat { .. }, ExitLabel::Input | ExitLabel::Done)
+            );
+            if !compatible {
+                return Err(path_error(
+                    label_position,
+                    "exit label does not match its branch box".into(),
+                    "",
+                ));
+            }
             if !exit_sides.insert((source, reverse)) {
-                let kind = if matches!(boxes[source].kind, BoxKind::If(_)) {
-                    "if"
-                } else {
-                    "while"
+                let kind = match boxes[source].kind {
+                    BoxKind::If(_) => "if",
+                    BoxKind::While(_) => "while",
+                    BoxKind::For { .. } => "for",
+                    BoxKind::Each { .. } => "each",
+                    BoxKind::Eat { .. } => "eat",
+                    _ => unreachable!("exit labels are attached to branch boxes"),
                 };
                 return Err(path_error(
                     label_position,
@@ -1206,17 +2048,27 @@ fn compile_map_with_mode(
                     "",
                 ));
             }
-            exit = usize::from(!label);
-        } else if matches!(boxes[source].kind, BoxKind::If(_) | BoxKind::While(_)) {
+            exit = label.exit_index();
+        } else if matches!(
+            boxes[source].kind,
+            BoxKind::If(_)
+                | BoxKind::While(_)
+                | BoxKind::For { .. }
+                | BoxKind::Each { .. }
+                | BoxKind::Eat { .. }
+        ) {
             let node = &boxes[source];
-            let kind = if matches!(node.kind, BoxKind::If(_)) {
-                "if"
-            } else {
-                "while"
+            let (kind, article, labels) = match node.kind {
+                BoxKind::If(_) => ("if", "a", "true or false"),
+                BoxKind::While(_) => ("while", "a", "true or false"),
+                BoxKind::For { .. } => ("for", "a", "true or false"),
+                BoxKind::Each { .. } => ("each", "a", "true or false"),
+                BoxKind::Eat { .. } => ("eat", "an", "input or done"),
+                _ => unreachable!("branch without an exit label"),
             };
             return Err(path_error(
                 (node.row, node.grid_left),
-                format!("{kind} exit requires a true or false label"),
+                format!("{kind} exit requires {article} {labels} label"),
                 "",
             ));
         }
@@ -1267,18 +2119,14 @@ fn compile_map_with_mode(
         return Err(MapError::Diagnostics {
             positions,
             message: if function_map {
-                "function map requires exactly one [function start] and at least one [return expression]"
+                "function map requires exactly one [function start] and at least one [return] or [end]"
             } else {
                 START_END_MESSAGE
             },
         });
     }
-    if function_map && boxes.iter().any(|node| matches!(node.kind, BoxKind::End)) {
-        return Err(MapError::Message(
-            "numeric functions must return a value instead of using [end]".into(),
-        ));
-    }
-    let visited = reachable_boxes(&ordered_exits, starts[0]);
+    let (flow_exits, mut loop_control_errors) = resolve_loop_controls(&mut boxes, &ordered_exits);
+    let visited = reachable_boxes(&flow_exits, starts[0]);
     for (index, node) in boxes.iter().enumerate() {
         if !visited[index] && !matches!(node.kind, BoxKind::Label(_)) {
             warnings.push(Warning {
@@ -1286,6 +2134,10 @@ fn compile_map_with_mode(
                 column: node.left as usize + 1,
             });
         }
+    }
+    if !loop_control_errors.is_empty() {
+        loop_control_errors.sort_by_key(|error| (error.row, error.column));
+        return Err(MapError::Connections(loop_control_errors));
     }
     let mut errors = Vec::new();
     let mut unused: HashSet<_> = wires
@@ -1337,11 +2189,25 @@ fn compile_map_with_mode(
             }
             continue;
         }
-        if matches!(node.kind, BoxKind::If(_) | BoxKind::While(_)) {
-            let problems: Vec<_> = ["true", "false"]
+        if matches!(
+            node.kind,
+            BoxKind::If(_)
+                | BoxKind::While(_)
+                | BoxKind::For { .. }
+                | BoxKind::Each { .. }
+                | BoxKind::Eat { .. }
+        ) {
+            let (kind, labels, maximum) = match node.kind {
+                BoxKind::If(_) => ("if", [("true", 0), ("false", 1)], 1),
+                BoxKind::While(_) => ("while", [("true", 0), ("false", 1)], 2),
+                BoxKind::For { .. } => ("for", [("true", 0), ("false", 1)], 2),
+                BoxKind::Each { .. } => ("each", [("true", 0), ("false", 1)], 2),
+                BoxKind::Eat { .. } => ("eat", [("input", 0), ("done", 1)], 1),
+                _ => unreachable!("branch exit validation"),
+            };
+            let problems: Vec<_> = labels
                 .into_iter()
-                .enumerate()
-                .filter_map(|(exit, label)| {
+                .filter_map(|(label, exit)| {
                     let count = ordered_exits[index]
                         .iter()
                         .filter(|&&(actual, _)| actual == exit)
@@ -1356,11 +2222,6 @@ fn compile_map_with_mode(
             if !problems.is_empty() {
                 add_error(problems.join("; "), "");
             }
-            let (kind, maximum) = if matches!(node.kind, BoxKind::While(_)) {
-                ("while", 2)
-            } else {
-                ("if", 1)
-            };
             if incoming[index] > maximum {
                 add_error(
                     format!(
@@ -1376,14 +2237,38 @@ fn compile_map_with_mode(
             BoxKind::Start => "start",
             BoxKind::End => "end",
             BoxKind::Return(_) => "return",
-            BoxKind::Instruction(Instruction::Assign(..)) => "assign",
+            BoxKind::Instruction(Instruction::Assign(..) | Instruction::AssignCondition(..)) => {
+                "assign"
+            }
+            BoxKind::Instruction(Instruction::Evaluate(..)) => "evaluate",
+            BoxKind::Instruction(Instruction::Call(..)) => "call",
             BoxKind::Instruction(Instruction::CallAssign(..)) => "call",
+            BoxKind::Instruction(Instruction::ChirpCall(..)) => "chirp",
             BoxKind::Instruction(Instruction::ChirpText(..)) => "chirp_string",
             BoxKind::Instruction(Instruction::ChirpValue(..)) => "chirp",
-            BoxKind::If(_) | BoxKind::While(_) | BoxKind::Label(_) => unreachable!(),
+            BoxKind::Instruction(Instruction::ChirpCondition(..)) => "chirp",
+            BoxKind::Instruction(Instruction::Else) => "else",
+            BoxKind::Instruction(Instruction::Break) => "break",
+            BoxKind::Instruction(Instruction::Continue) => "continue",
+            BoxKind::Instruction(Instruction::Eat(..)) => {
+                unreachable!("input instruction is a branching box")
+            }
+            BoxKind::Eat { .. } => "eat",
+            BoxKind::Break { .. } => "break",
+            BoxKind::Continue { .. } => "continue",
+            BoxKind::If(_)
+            | BoxKind::While(_)
+            | BoxKind::For { .. }
+            | BoxKind::Each { .. }
+            | BoxKind::Label(_) => {
+                unreachable!()
+            }
         };
         let expected_in = usize::from(!matches!(node.kind, BoxKind::Start));
-        let expected_out = usize::from(!matches!(node.kind, BoxKind::End | BoxKind::Return(_)));
+        let expected_out = usize::from(!matches!(
+            node.kind,
+            BoxKind::End | BoxKind::Return(_) | BoxKind::Break { .. } | BoxKind::Continue { .. }
+        ));
         for (direction, expected, actual) in [
             ("input", expected_in, incoming[index]),
             ("output", expected_out, ordered_exits[index].len()),
@@ -1413,7 +2298,7 @@ fn compile_map_with_mode(
         let mut stack = vec![(root, 0)];
         trail[root] = Some(0);
         while let Some((cursor, next)) = stack.last_mut() {
-            if *next == ordered_exits[*cursor].len() {
+            if *next == flow_exits[*cursor].len() {
                 let cursor = *cursor;
                 stack.pop();
                 path.pop();
@@ -1421,9 +2306,14 @@ fn compile_map_with_mode(
                 finished[cursor] = true;
                 continue;
             }
-            let (exit, target) = ordered_exits[*cursor][*next];
+            let (exit, target) = flow_exits[*cursor][*next];
             *next += 1;
-            if exit == 0 && matches!(boxes[*cursor].kind, BoxKind::While(_)) {
+            if exit == 0
+                && matches!(
+                    boxes[*cursor].kind,
+                    BoxKind::While(_) | BoxKind::For { .. } | BoxKind::Each { .. }
+                )
+            {
                 continue;
             }
             if let Some(start) = trail[target] {
@@ -1447,6 +2337,7 @@ fn compile_map_with_mode(
             message: CYCLE_MESSAGE,
         });
     }
+    validate_for_scopes(&boxes, &ordered_exits)?;
     for (node, exits) in boxes.iter_mut().zip(outgoing) {
         node.exits = exits;
     }
@@ -1457,5 +2348,8 @@ fn compile_map_with_mode(
         source_lines: Vec::new(),
         functions: HashMap::new(),
         function_order: Vec::new(),
+        local_names: HashSet::new(),
+        automatic_local_names: HashSet::new(),
+        shared_names: HashSet::new(),
     })
 }

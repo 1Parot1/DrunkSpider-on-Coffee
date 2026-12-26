@@ -1,0 +1,47 @@
+{
+  "id": "coordinate-display-equivalent-zwj-escape-padding-before-unknown-width-no-source-context-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/equivalent-zwj-escape-padding-before-unknown-width.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 29
+        },
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 3,
+          "column": 30
+        },
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 4,
+          "column": 31
+        }
+      ],
+      "contains": [
+        "U+1F577 U+200D U+1F577"
+      ],
+      "not_contains": [
+        "U+1F577 U+200D U+1F577 U+1F469",
+        "U+1F577 U+200D U+1F577 U+1F4BB",
+        "  2 | ",
+        "  3 | ",
+        "  4 | ",
+        ">>",
+        "source context omitted"
+      ]
+    }
+  }
+}

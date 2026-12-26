@@ -1,0 +1,12 @@
+[☕ = 0]
+
+function read_one() returns
+                                     [function start]
+                                     ↓
+[return 1]←[chirp(web food)]←[input]─[eat 🪰 as web food]
+                                     │
+                                     [done]
+                                     ↓
+                                     [chirp("done")]→[return 0]
+
+                                 [start]→[answer = read_one()]→[chirp(answer)]→[answer = read_one()]→[chirp(answer)]→[answer = read_one()]→[chirp(answer)]→[chirp(web food)]→[end]

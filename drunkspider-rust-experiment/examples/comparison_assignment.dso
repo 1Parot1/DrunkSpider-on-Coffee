@@ -1,0 +1,3 @@
+[☕ = 0]
+
+[start]→[score = 42]→[matched = score >= 40]→[chirp(matched)]→[copy = matched]→[chirp(copy)]→[same = matched == true]→[chirp(same)]→[number_match = matched == 1]→[chirp(number_match)]→[end]

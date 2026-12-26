@@ -1,0 +1,9 @@
+[☕ = 1]
+function stop_early() returns
+[function start]→[while (true)]─[true]→[break]
+                  │
+                  [false]
+                  ↓
+                  [return 7]
+
+[start]→[chirp(stop_early())]→[end]

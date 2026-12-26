@@ -1,0 +1,6 @@
+[☕ = 0]
+function next() returns
+[function start]→[web count = count + 1]→[return count]
+function defaultList(values = [6, 7]) returns
+[function start]→[return values]
+[start]→[web count = 0]→[empty = []]→[chirp(empty)]→[base = [2, 3]]→[items = [1 + 2, "cof" + "fee", true, [base, []], length(base), length([4, 5]), next()]]→[chirp(items)]→[chirp(items[3][0])]→[chirp(contains(items, [base, []]))]→[ordered = [next(), next()]]→[chirp(ordered)]→[chirp(count)]→[chirp(defaultList())]→[end]

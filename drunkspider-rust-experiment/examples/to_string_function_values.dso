@@ -1,0 +1,5 @@
+[☕ = 0]
+function display(value) returns
+[function start]→[return toString(value)]
+
+[start]→[chirp(toString(42))]→[chirp(toString(true))]→[chirp(toString("coffee"))]→[chirp(display(false))]→[chirp(trim(toString(" coffee ")))]→[chirp(toString(true) == true)]→[chirp(toString("42") == 42)]→[chirp(toString(40) + toString(2))]→[end]

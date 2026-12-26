@@ -1,0 +1,28 @@
+{
+  "id": "coordinate-display-single-ri-long-cluster-no-source-context-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/single-ri-long-combining-cluster.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": [
+        "single regional indicator",
+        "U+1F1E6 U+0308 U+0308 U+0308 U+0308 U+0308 U+0308 U+0308 U+0308 U+0308 U+0308 U+0308 U+0308 U+0308 U+0308 U+0308 ... (+1 more)"
+      ],
+      "not_contains": ["(+2 more)", "  2 | ", ">>", "source context omitted"]
+    }
+  }
+}

@@ -546,9 +546,29 @@ OS・アーキテクチャ・Pythonバージョン（分かる範囲で）：
   コメントや箱内文字列は対象外です。依存ファイルは読み込まず、略語 `wb`・`pb` も読み替えません。
 - 位置付き診断は全エラーで統一されておらず、☕は実行時間やメモリの上限ではありません。
 
+### 開発用：`each` ループ
+
+Python版・Rust実験版の `--experimental-functions` では `[each item in items]` でリストを先頭から反復できます。対象式は最初の入場時に一度だけ評価し、リスト以外なら☕を消費する前に実行時エラーにします。リストの要素と順序を浅くスナップショットし、各要素の本体へ入る直前に☕を1杯消費します。空リストと最終要素の後の終了経路は☕を消費しません。ループ変数は本体内で読み取り専用で、同名の共有変数を隠し、終了後は共有変数へ戻ります。これは開発用の実験機能であり、公開CLIの対応範囲には含みません。
+
+```sh
+python3 drunkspider.py run examples/each_loop.dso --experimental-functions
+cargo run --manifest-path ../drunkspider-rust-experiment/Cargo.toml -- run examples/each_loop.dso --experimental-functions
+```
+
+### 開発用：ループ制御移動
+
+Python版・Rust実験版では `[break]` と `[continue]` を制御移動として使えます。どちらも通常の矢印で出口を描かず、最も内側の実行中ループを対象にします。`break` は条件を再評価せずそのループの `[false]` 出口へ進み、`continue` は `while` の条件再評価、`for` の更新後の条件判定、または `each` の次要素へ進みます。制御移動自体は☕を消費せず、次の本体へ入る場合は通常どおり☕を消費します。ループ外で使うとコンパイル時エラーです。
+
+```sh
+python3 drunkspider.py run examples/loop_break.dso
+python3 drunkspider.py run examples/loop_continue.dso
+cargo run --manifest-path ../drunkspider-rust-experiment/Cargo.toml -- run examples/loop_break.dso
+cargo run --manifest-path ../drunkspider-rust-experiment/Cargo.toml -- run examples/loop_continue.dso
+```
+
 ### 開発用：同一ファイルの同期関数
 
-開発ソースでは `--experimental-functions` を使い、同期関数を試せます。Python版はこの節の機能を実装し、Rust開発版は必須の数値引数・数値戻り値を持つ基本部分から段階的に対応しています。実験機能であり、公開版の対応保証には含みません。Rust版の現在の範囲と制限は [Rust実験版のREADME](../drunkspider-rust-experiment/README.md#実験的な数値関数) を参照してください。
+開発ソースでは `--experimental-functions` を使い、同期関数を試せます。Python版・Rust実験版は、数値・文字列・真偽値の関数、既定値、比較、論理条件、共有・ローカルスコープなどを段階的に実装しています。関数呼び出しは引数・既定値だけでなく、代入・`chirp`・returnのスカラー値式と値返し組み込み関数の引数にも埋め込めます。Python版との完全互換ではなく、実験機能のため公開版の対応保証にも含みません。Rust版の現在の範囲と制限は [Rust実験版のREADME](../drunkspider-rust-experiment/README.md) を参照してください。
 
 ```sh
 python3 drunkspider.py check examples/functions.dso --experimental-functions
@@ -557,6 +577,8 @@ python3 drunkspider.py run examples/functions.dso --experimental-functions
 python3 drunkspider.py run examples/functions.dso --experimental-functions --spidercam-step
 python3 drunkspider.py run examples/shared_function_values.dso --experimental-functions
 python3 drunkspider.py run examples/local_functions.dso --experimental-functions
+python3 drunkspider.py run examples/function_workflow.dso --experimental-functions
+python3 drunkspider.py run examples/function_value_expressions.dso --experimental-functions
 python3 drunkspider.py run examples/string_function_values.dso --experimental-functions
 python3 drunkspider.py run examples/boolean_function_conditions.dso --experimental-functions
 python3 drunkspider.py run examples/boolean_function_negated_chirp.dso --experimental-functions
@@ -580,27 +602,28 @@ function add(left, right) returns
 [start]→[web answer = add(20, 22)]→[chirp(answer)]→[end]
 ```
 
-- `--experimental-functions` では文字列と真偽値も引数・戻り値にできます。例えば `greet("Alice, Bob")` に `"Hello, " + name + "!"` を返させたり、`echo(true)` のように真偽値を受け渡したりできます。引数・戻り値の式は整数・文字列・変数を `+` で左結合に連ねられ、複数項の加算式全体や加算項を括弧で囲めます（`echo((1 + 2 + 3))`、`echo(1 + (2 + 3))`、`[return left + (right + 1)]`）。戻り値式では値返し組み込み関数も使えます。関数呼び出しと組み込み呼び出しの引数全体も、`echo((value))` のように括弧で囲めます。真偽値は加算できません。引用符内のカンマは引数区切りになりません。引数式の中に別のユーザー定義関数呼び出しを入れ子にする形式は対象外です。
-- 既定値には整数・文字列・真偽値を使え、`+` の連鎖では前の引数・共有変数を参照できます。加算項は`amount = 1 + (base + 1)`のように括弧でグループ化でき、式全体の括弧も重ねられます。単一値だけを囲む形式や値返し組み込みを含む既定値は未対応です。連鎖加算の各項は整数または文字列です。
-- `returns` 関数では、完全なreturn値式を外側の括弧で囲めます（例：`[return ((value))]`、`[return (toNumber(value))]`）。括弧は式全体を囲む場合に限り、重ねて使えます。これは加算式への関数呼び出し埋め込みなどを追加するものではありません。
-- 戻り値のある関数は `[chirp(greet("Alice"))]` のように直接出力できます。直接呼び出し全体は `[chirp((greet("Alice")))]` や `[answer = (greet("Alice"))]` のように括弧で囲め、条件でも `[if((ready()))]` と書けます。関数内の `[return relay(value)]` と `[return (relay(value))]`、真偽値結果を否定する `[return !ready()]` / `[return !(ready())]` のような直接return呼び出しも使えます。否定対象が真偽値でない場合は実行時エラーです。ユーザー関数呼び出しはreturnの単一比較の片側にも1回だけ使えますが、呼び出し引数内、論理式・加算式、既定値への埋め込みは未対応です。
+- `--experimental-functions` では文字列と真偽値も引数・戻り値にできます。例えば `greet("Alice, Bob")` に `"Hello, " + name + "!"` を返させたり、`echo(true)` のように真偽値を受け渡したりできます。引数・戻り値の式は整数・文字列・変数を `+` で左結合に連ねられ、複数項の加算式全体や加算項を括弧で囲めます（`echo((1 + 2 + 3))`、`echo(1 + (2 + 3))`、`[return left + (right + 1)]`）。戻り値式では値返し組み込み関数も使えます。関数呼び出しと組み込み呼び出しの引数全体も、`echo((value))` のように括弧で囲めます。`outer(inner())` のように関数呼び出しを別の関数の引数全体として渡せるほか、`total(bump() + 1, 0)` のようにその引数式の加算項へ直接呼び出しを置けます。さらに `echo(length(trim(phrase())))` のように、関数引数内の値返し組み込み関数の引数にも呼び出しを置けます。代入・`chirp`・returnの通常スカラー値式や、関数引数外の値返し組み込み関数引数にも埋め込めます（例は [function_value_expressions.dso](examples/function_value_expressions.dso)）。関数呼び出し、加算項、組み込み関数引数は左から順に一度ずつ評価します。既定値でも `bump() + 1` や `toString(bump())` のように呼び出しを使い、省略時だけ左から順に評価します。比較連鎖の比較値式にも呼び出しを埋め込めます（例は [function_comparison_expressions.dso](examples/function_comparison_expressions.dso)）。論理式では真偽値関数を直接predicateとして呼び出し、比較連鎖内の関数呼び出しと組み合わせられます（例は [function_logical_expressions.dso](examples/function_logical_expressions.dso)）。`containsText(text, word())` のように組み込みpredicate引数内にも呼び出しを置けます（例は [function_predicate_arguments.dso](examples/function_predicate_arguments.dso)）。真偽値は加算できません。引用符内のカンマは引数区切りになりません。
+- [nested_function_arguments.dso](examples/nested_function_arguments.dso) は、ネストした呼び出しの結果と複数引数の左から右の評価を示します。
+- 既定値には整数・文字列・真偽値を使え、`+` の連鎖や値返し組み込み呼び出しでは前の引数・共有変数を参照できます。加算項は`amount = 1 + (base + 1)`のように括弧でグループ化でき、式全体の括弧も重ねられます。ユーザー定義関数は既定値全体の直接呼び出しに加え、`bump(base) + 1` の加算項や `toString(bump(base))` の組み込み引数内にも置けます。関数呼び出しを含む項・組み込み引数も左から順に評価し、引数が省略された場合だけ既定値を実行します。呼び出し先・個数・戻り値の有無はコンパイル時に検査し、値の型は評価時に検査します。先に確定した引数と共有値を呼び出し引数に使えます。連鎖加算の各項は整数または文字列です。例は [builtin_function_defaults.dso](examples/builtin_function_defaults.dso) と [function_call_defaults.dso](examples/function_call_defaults.dso) を参照してください。
+- `returns` 関数では、完全なreturn値式を外側の括弧で囲めます（例：`[return ((value))]`、`[return (toNumber(value))]`）。括弧は式全体を囲む場合に限り、重ねて使えます。
+- 戻り値のある関数は `[chirp(greet("Alice"))]` のように直接出力できます。直接呼び出し全体は `[chirp((greet("Alice")))]` や `[answer = (greet("Alice"))]` のように括弧で囲め、条件でも `[if((ready()))]` と書けます。関数内の `[return relay(value)]` と `[return (relay(value))]`、真偽値結果を否定する `[return !ready()]` / `[return !(ready())]` のような直接return呼び出しも使えます。否定対象が真偽値でない場合は実行時エラーです。比較連鎖の比較値式にもユーザー関数呼び出しを置けます。論理式のオペランドとして真偽値関数を使え、比較連鎖内の呼び出しと組み合わせられます。組み込みpredicate引数内にも関数呼び出しを置け、引数は左から順に評価されます。通常スカラー値式、別の関数の引数全体・加算項・引数内の値返し組み込み引数、既定値、関数引数外の値返し組み込み引数でも呼び出しを利用できます。
 - [string_function_values.dso](examples/string_function_values.dso) は、カンマを含む文字列を `greet` に渡し、前の引数を参照する文字列既定値と連結を使います。その値を `relay` のローカル変数経由で返します。
 - [boolean_function_values.dso](examples/boolean_function_values.dso) は、真偽値の引数・戻り値・既定値を直接 `chirp` へ渡して出力します。
 - 真偽値を返す関数は `[if(ready())]` / `[while(ready())]` の条件として直接呼び出せます。`[if(!ready())]` のように結果を否定でき、`[if((ready()))]` や `[if(!((ready())))]` のように呼び出し全体を括弧で囲む形式にも対応します。引数・関数名・戻り値の有無は実行前に検査し、戻り値が真偽値でない場合は実行時エラーになります。`while` の真分岐では通常どおり☕を1つ消費します。例は [boolean_function_conditions.dso](examples/boolean_function_conditions.dso) を参照してください。
 - 真偽値関数の否定結果は `[flag = !ready()]` のように変数へ代入したり、`[chirp(!ready())]` で直接表示したりできます。ローカル・共有代入の規則を保ち、戻り値が真偽値でない場合は実行時エラーです。[boolean_function_negated_chirp.dso](examples/boolean_function_negated_chirp.dso) は `false`・`true` を出力します。
-- 比較条件では、1つの関数呼び出しを左右どちらか一方の比較値に使えます（例：`[if((score()) > 3)]`、`[if(3 < (score()))]`）。呼び出し全体だけでなく比較式全体も `[if((score() > 3))]` のように括弧で囲めます。既存の関数名・引数検査と比較の値型・演算規則を使います。1つの比較に関数呼び出しを複数置く形式や、連鎖比較への埋め込みは未対応です。例は [function_comparison_conditions.dso](examples/function_comparison_conditions.dso) を参照してください。
+- 比較条件では、比較値そのものの呼び出しに加え、比較値式内にも関数呼び出しを埋め込めます（例：`[if(0 < score() + 1 < 5)]`、`[if(minimum < length(toString(score())) < maximum)]`）。比較値と式内の呼び出しは左から順に一度ずつ評価し、比較が偽になった後の値・呼び出しは評価しません。呼び出し全体と比較全体の括弧、関数名・引数検査、比較の値型・演算規則を維持します。同じ比較連鎖は条件・代入・`chirp(...)`・関数のreturnで使えます。例は [function_comparison_expressions.dso](examples/function_comparison_expressions.dso) を参照してください。
 - 比較結果も `[matched = (score()) > 3]` や `[matched = ((score() > 3))]` のように変数へ代入できます。`[matched = !((score() > 3))]` のような比較全体の否定も使えます。代入先は通常の共有・ローカル規則に従い、右辺で関数を呼び出す場合も比較の左辺を先に評価します。例は [function_comparison_assignment.dso](examples/function_comparison_assignment.dso) を参照してください。
-- 同じ比較結果は `[chirp((score()) > 3)]` や `[chirp((score() > 3))]` のように直接表示でき、比較の型検査と左から右の評価順を保ちます。比較値として使う関数呼び出し全体と比較式全体の両方を括弧で囲めます。複数の関数呼び出しや連鎖比較への埋め込みは未対応です。
-- `returns` 関数は `[return value > limit]` や `[return ((value > limit))]` のように比較結果を返せます。比較の片側でユーザー定義関数を1回呼び出す形式（`[return (score()) > limit]`、`[return ((score() > limit))]`、`[return limit < (score())]`）に加え、値返し組み込みも比較値に使えます（`[return ((length(text)) > minimum)]`、`[return maximum >= (length(text))]`）。複数項の加算式全体も括弧で囲んで比較値にでき、`[return (length(text) + 1) >= minimum]` や `[return ("co" + text) == "coffee"]` のように書けます。比較全体の否定にも対応し、通常の比較と同じ型規則・左から右の評価順を使います。複数のユーザー定義関数呼び出しや連鎖比較への埋め込みは未対応です。例は [boolean_function_comparison_return.dso](examples/boolean_function_comparison_return.dso) と [function_comparison_return.dso](examples/function_comparison_return.dso) を参照してください。
+- 同じ比較結果は `[chirp((score()) > 3)]`、`[chirp((score() > 3))]`、`[chirp(0 < score() < 5)]` のように直接表示できます。比較値は左から右へ一度ずつ評価し、比較が偽なら後続値を短絡します。比較値の型検査と、比較全体・呼び出し全体の括弧に対応します。
+- `returns` 関数は `[return value > limit]`、`[return ((value > limit))]`、`[return 0 < score() + 1 < 5]` のように比較結果を返せます。比較値式内の呼び出しも左から右へ評価し、比較が偽なら後続の比較値・呼び出しを短絡します。値返し組み込み関数や括弧付き加算式も比較値に使えます。例は [function_comparison_expressions.dso](examples/function_comparison_expressions.dso) を参照してください。
 - `returns` 関数は `[return (value >= low) && (value <= high)]` のような複合論理式、`[return !value]` や `[return !containsText(text, "coffee")]` のような真偽値の否定も返せます。`&&` / `||` の短絡評価と真偽値チェックを維持します。論理式内にユーザー定義関数呼び出しを埋め込む形式は未対応です。例は [boolean_function_logical_return.dso](examples/boolean_function_logical_return.dso) を参照してください。
 - `[return relay(value)]` のように別の戻り値関数を直接呼び、その結果を返せます。真偽値関数には `[return !ready()]` と `[return !(ready())]` の否定も使えます。呼び出し先・引数個数・戻り値の有無はコンパイル時に検証し、否定対象の型は実行時に検査します。既存の呼び出しスタックと深度上限を適用します。例は [return_function_call.dso](examples/return_function_call.dso) を参照してください。
 - 関数定義は☕宣言の後、メインマップの前に置きます。各関数のマップは独立し、入口は `[function start]` です。メインマップの最初の行は `[start]` の箱から始めてください。関数とメインの境界より前にメイン用の線だけを配置する形式は扱いません。
-- 定義順に関係なく呼び出せます。引数の個数・関数名・戻り値の有無は実行前に検査し、未使用関数も検査します。引数と戻り値には整数・文字列・真偽値を使えます。複数の `+` は整数加算または文字列連結として左結合で評価し、真偽値は加算できません。
-- `function add(n, amount = 1)` のような数値、または `function greet(name, message = "Hello, " + name + "!")` のような文字列の既定値を末尾の引数に設定できます。省略した引数だけを呼び出しごとに左から評価し、前に確定した引数・共有変数・`+` の連鎖を使えます。裸の名前は前の引数を優先し、`web name` は共有値を明示します。現在・後続の引数への裸の参照はコンパイルエラーですが、同名の共有値への `web name` 参照は許可します。既定値で関数を呼び出すことはまだできません。
-- 既定値は呼び出し元の引数・ローカルや、呼び出し先のローカルを参照しません。評価失敗時は宣言行の既定値位置と引数名を表示して、関数本体の開始前に停止します。SpiderCamの関数入口では引数が確定済みで、既定値用の一歩送りは追加しません。`default_functions.dso` は省略・明示指定・共有値の変更を試して `21`・`42`・`21`・`41` を出力します。
+- 定義順に関係なく呼び出せます。引数の個数・関数名・戻り値の有無は実行前に検査し、未使用関数も検査します。引数と戻り値には整数・文字列・真偽値・リストを使えます。複数の `+` は整数加算または文字列連結として左結合で評価し、真偽値は加算できません。
+- `function add(n, amount = 1)` のような数値、または `function greet(name, message = "Hello, " + name + "!")` のような文字列の既定値を末尾の引数に設定できます。省略した引数だけを呼び出しごとに左から評価し、前に確定した引数・共有変数・`+` の連鎖を使えます。既定値全体の直接呼び出し、加算項内の呼び出し、値返し組み込み関数の引数内の呼び出しに対応します。裸の名前は前の引数を優先し、`web name` は共有値を明示します。現在・後続の引数への裸の参照はコンパイルエラーですが、同名の共有値への `web name` 参照は許可します。
+- 既定値は呼び出し元の引数・ローカルや、呼び出し先のローカルを参照しません。関数呼び出しを含む既定値も省略時だけ評価し、明示指定ならその式を実行しません。評価失敗時は宣言行の既定値位置と引数名を表示して、関数本体の開始前に停止します。SpiderCamの関数入口では引数が確定済みで、既定値用の一歩送りは追加しません。`default_functions.dso` は省略・明示指定・共有値の変更を試して `21`・`42`・`21`・`41` を出力します。
 - 数値・文字列・真偽値の引数は呼び出しごとに独立し、同名の共有変数を隠します。通常代入は引数を更新し、`web` / `🕸` 付きの代入は共有変数を更新します。明示的な共有変数代入の右辺では、代入先と同名の裸の識別子も共有変数を読み、他の名前は通常の名前解決に従います。戻り値代入に使う関数の引数式でも同じ規則です。
 - `web name` は引数に隠された共有変数を明示的に読みます。代入の右辺・比較の両辺・`chirp`・関数引数・return式で利用でき、`+` の連鎖にも使えます。共有変数が未初期化なら、同名の引数があっても実行時エラーです。`shared_function_values.dso` は引数20と共有値10を読み分け、共有値だけを11へ更新して `20`・`10`・`11`・`11` を順に出力します。
-- `[local temp = expression]` と `[local answer = function(...)]` でローカル変数を宣言できます。式による宣言は整数・真偽値・文字列を保存でき、関数の引数・戻り値・既定値も同じ3種類を使えます。メインと関数の各呼び出しで独立し、入れ子呼び出しから戻ると呼び出し元の値へ復帰します。`local_functions.dso` は `2`・`11`・共有値の `100` を出力します。
+- `[local temp = expression]` と `[local answer = function(...)]` でローカル変数を宣言できます。式による宣言は整数・真偽値・文字列・リストを保存でき、関数の引数・戻り値・既定値も同じ型を使えます。メインと関数の各呼び出しで独立し、入れ子呼び出しから戻ると呼び出し元の値へ復帰します。`local_functions.dso` は `2`・`11`・共有値の `100` を出力します。
 - ローカル名は、初期化箱が到達不能でも、そのマップ全体で同名の共有変数を隠します。初期化前の通常代入はローカル値を設定できますが、未設定のまま読むとエラーです。`web name` なら共有値を読み書きできます。同じローカル名の複数宣言や、引数・予約語との衝突はコンパイルエラーです。
 - ローカルの初期値式で宣言先と同名の名前を読む場合、既にあるローカル値を使い、まだなければ同名の共有値を使います。両方なければ初期値評価中の読み取りとしてエラーを表示します。ループで同じ初期化箱へ戻ると再評価します。初期値式・呼び出しが成功するまで代入を完了しません。
 - 共有変数名は、メインで明示 `local` に束縛されない通常の代入先・入力先と、全マップで `web` / `🕸` を付けた代入先・`web` を付けた入力先・`web name` の参照先から、実行前に収集します。戻り値の代入先や、未使用関数・到達不能箱も対象です。コメント・文字列・読むだけの裸の名前は収集しません。
@@ -608,7 +631,7 @@ function add(left, right) returns
 - `returns` 関数は `[return expression]` で値を返します。値なしの関数は `[return]` または `[end]` で復帰します。戻り値の受け取りは代入箱で行い、呼び出し箱の出口へ進みます。戻り値を受け取らず破棄しても構いません。
 - 呼び出し自体は☕を消費しません。再帰を含む同時呼び出し256回まで許可し、257回目は実行時エラーになります。これは実行時間・メモリの隔離を保証する機能ではありません。
 - `map` は各関数を別表示します。SpiderCamは関数名・元ファイルの位置・引数を含む変数を示し、関数入口とreturn箱でも一歩送りできます。関数内の `[end]` は追加入力なしで復帰し、`finished` はメインの正常終了時だけ表示します。関数内の到達不能箱も厳格検査の対象です。
-- `weave` / `publish`、リストの引数や戻り値、直接の `chirp(function(...))` 以外で関数呼び出しを含む式・既定値、並行処理は未対応です。代入先として収集されない関数内の読み取り専用の名前は、共有変数として読みます。`local` と `web name` 式も実験オプションが必要で、オプションなしの動作は変えません。
+- `weave` / `publish` と並行処理は未対応です。リストリテラルは通常モードでは未対応で、`--experimental-functions` では空リスト `[]`、入れ子、任意の値式を含む `[value, ...]` を使えます。リスト要素は左から評価し、末尾カンマは許可しません。比較連鎖の比較値式、論理式の真偽値オペランドと組み込みpredicate引数内の関数呼び出し、既定値の全体・加算式・値返し組み込み関数式内への埋め込みにも対応します。代入先として収集されない関数内の読み取り専用の名前は、共有変数として読みます。`local` と `web name` 式も実験オプションが必要で、オプションなしの動作は変えません。
 
 ### 開発用：プログラムへの文字列入力
 
@@ -648,7 +671,7 @@ Pythonの `--experimental-functions` では `[number = toNumber(food)]` と
 - 先頭ゼロの複数表記、前後の空白、空文字列、Unicode数字、桁区切り、小数、指数表記は拒否します。末尾ゼロにより正確に表せる値でも、文字列の数字列が35桁以上ならこの実験では拒否します。将来仕様の十進34桁精度による一般の変換とは別の制限です。
 - `canConvertToNumber` は同じ変換規則で `true` / `false` を返し、真偽値を渡した場合は `false` です。`toNumber` の失敗は箱の位置と対応形式を示す実行時エラーで、代入や次の箱へは進みません。
 - 真偽値は `true` / `false` として保存・コピー・chirp・SpiderCam表示できます。`[if(valid)]` や `[if(canConvertToNumber(food))]` で分岐でき、`while` でも使えます。`while` の真側は従来どおり☕を消費します。
-- 真偽値はユーザー定義関数の引数・戻り値・既定値に渡せますが、数値として加算・順序比較することはできません。真偽値の `==` / `!=` は下記の比較実験、単一値への `!` はNOT実験、複数条件の組み合わせはAND/OR実験で扱います。比較値には複数の加算式を使えますが、ユーザー定義関数呼び出しを含む式や既定値、小数・指数表記の変換は未対応です。
+- 真偽値はユーザー定義関数の引数・戻り値・既定値に渡せますが、数値として加算・順序比較することはできません。真偽値の `==` / `!=` は下記の比較実験、単一値への `!` はNOT実験、複数条件の組み合わせはAND/OR実験で扱います。比較値には複数の加算式を使えますが、比較値の式内にユーザー定義関数呼び出しを埋め込む形式は未対応です。既定値の加算式・組み込み関数式内にも関数呼び出しを埋め込めますが、小数・指数表記の変換は未対応です。
 
 ```sh
 python3 drunkspider.py run examples/input_numbers.dso --experimental-functions \
@@ -680,7 +703,7 @@ python3 drunkspider.py run examples/string_conversion.dso --experimental-functio
 - 入力文字列は変更せず、上限を超える入力全体をコピーしてから省略することもしません。整数・真偽値の表記は既存のchirp・SpiderCamと共有します。変換後の文字列を再び `toString` に渡しても、省略記号を重ねません。
 - `local`・引数・自動ローカル・`web` / `🕸` への代入先ルールは既存の変換と同じです。変換先も共有名・自動ローカルの収集対象とし、リテラル内の `web` は共有名として読み替えません。
 - `"42"` は数値の `42` とは別の型です。数値として使う場合は `toNumber` で再変換してください。文字列を真偽値や数値へ暗黙変換しません。
-- リスト、小数・指数表記の数値型、ユーザー定義関数呼び出しを含む式や既定値、上限の設定変更は未対応です。この上限は `toString` にだけ適用し、既存のchirpの出力やプログラム入力の長さは変更しません。通常モード・Rust版も変更しません。
+- 小数・指数表記の数値型、上限の設定変更は未対応です。この上限は `toString` にだけ適用し、既存のchirpの出力やプログラム入力の長さは変更しません。リストリテラルは `--experimental-functions` に限って利用できます。
 
 ### 開発用：文字列の保存と連結
 
@@ -728,7 +751,7 @@ Pythonの `--experimental-functions` では `[cleaned = trim(food)]` を使え�
 - 元の入力、内部の空白、結合文字や絵文字の並びは保持し、Unicode正規化や長さによる省略は行いません。`toString` の固定10,000コードポイント上限とは別の処理です。
 - 整数・真偽値を渡すと、代入前に箱の位置付きエラーになります。文字列への変換が必要なら別の箱で `toString` を使ってください。ローカル・引数・共有変数の名前解決と代入先ルールは既存の組み込みと同じです。
 - `toNumber` / `canConvertToNumber` 自体の厳密な整数判定は変えません。`" 42 "` はそのままでは変換不可で、明示的に `trim` してから変換します。空白を取り除いても空文字列や不正な整数表記は変換できません。
-- `trim` は実験モードでだけ予約します。値を返す組み込みの入れ子呼び出しはサポート対象の式・引数で使えます。ユーザー定義関数呼び出しを含む式・既定値、通常モード・Rust版への拡張は未対応です。
+- `trim` は実験モードでだけ予約します。値を返す組み込みの入れ子呼び出しはサポート対象の式・引数で使えます。ユーザー定義関数呼び出しの配置範囲は上記の関数実験の制限に従います。通常モード・Rust版への拡張は未対応です。
 
 ```sh
 python3 drunkspider.py run examples/input_trim.dso --experimental-functions \
@@ -757,7 +780,7 @@ Pythonの `--experimental-functions` では `[count = length(text)]` を使え�
 - 結果は通常の整数として保存・加算・数値関数の引数や戻り値・SpiderCam表示に使えます。条件に使うときは、別の箱で結果を保存してから `[if(count == 0)]` のように明示的に比較してください。整数を真偽値として暗黙変換しません。
 - 整数・真偽値を引数に渡すと、代入前に箱の位置付きエラーになります。必要なら別の箱で `toString` を使ってから数えてください。引数・ローカル・共有変数の名前解決と代入先ルールは既存の組み込みと同じです。
 - 組み込み名・構文解析・予約語は同じ組み込み一覧から定義します。`length` は実験モードでだけ予約し、通常モードの同名変数は変えません。
-- 今回は文字列専用です。リストの長さ、比較内のユーザー定義関数呼び出し、通常モード・Rust版への拡張は未対応です。組み込みの入れ子呼び出しと、組み込みをオペランドにする加算式は、比較・組み込み引数・chirpなど各実験の対応範囲で使えます。比較の左右に値を返す組み込みを使う方法は上記の比較実験を参照してください。追加依存やUnicodeデータの準備は不要です。
+- `length` は実験モードで文字列とリストの両方を受け取ります。文字列はUnicodeコードポイント数、リストは要素数を返します。通常モードでは利用できません。組み込みの入れ子呼び出しと、組み込みをオペランドにする加算式は、比較・組み込み引数・chirpなど各実験の対応範囲で使えます。比較の左右に値を返す組み込みを使う方法は上記の比較実験を参照してください。追加依存やUnicodeデータの準備は不要です。
 
 ```sh
 python3 drunkspider.py run examples/input_length.dso --experimental-functions \
@@ -787,7 +810,7 @@ Pythonの `--experimental-functions` では `[found = containsText(text, part)]`
 - `[if(containsText(text, part))]` / `[while(containsText(text, part))]` に直接使え、保存した真偽値でも分岐できます。whileの真側は従来どおり☕を消費します。
 - 引数は左から評価・型検査し、整数や真偽値は暗黙変換しません。失敗は箱の位置付きエラーで、代入や分岐先へ進みません。必要なら別の箱で `toString` を使ってください。
 - 引数・ローカル・共有変数の名前解決と代入先ルールを両引数に適用します。文字列内の `web name` は共有参照とせず、両引数の実際の明示共有参照を収集します。
-- 組み込みの必要引数個数を一覧で検査し、既存の1引数組み込みの規則は維持します。`containsText` は実験モードでだけ予約します。組み込みの入れ子呼び出しは値を返す組み込みの引数として比較・predicate・chirpで使えます。ユーザー定義関数呼び出しを含む式・既定値、通常モード・Rust版への拡張は未対応です。
+- 組み込みの必要引数個数を一覧で検査し、既存の1引数組み込みの規則は維持します。`containsText` は実験モードでだけ予約します。組み込みの入れ子呼び出しは値を返す組み込みの引数として比較・predicate・chirpで使えます。ユーザー定義関数呼び出しの配置範囲は上記の関数実験の制限に従います。通常モード・Rust版への拡張は未対応です。
 
 ```sh
 python3 drunkspider.py run examples/input_contains.dso --experimental-functions \
@@ -815,7 +838,7 @@ Pythonの `--experimental-functions` では `[found = startsWith(text, part)]` �
 - `containsText` と同じ2引数解析・型検査・スコープ規則を使います。両引数は変数・リテラル・文字列どうしの加算式に対応し、引用符内のカンマを保持します。整数や真偽値は暗黙変換せず、左から評価・型検査して箱の位置付きエラーにします。
 - if/whileで直接呼び出せ、保存した真偽値でも分岐できます。whileでは文字列の更新後に再判定し、真側は☕を消費します。
 - 元の入力は変更せず、長い文字列も全体を使います。toStringで省略した値を渡す場合は省略後の文字列を判定します。ファイル名に使っても、ファイルの実在や読み込みパスの安全性を検証する機能ではありません。
-- 両名は実験モードでだけ予約します。組み込みの入れ子呼び出しは値を返す組み込みの引数として比較・predicate・chirpで使えます。ユーザー定義関数呼び出しを含む式・既定値、通常モード・Rust版は未対応です。
+- 両名は実験モードでだけ予約します。組み込みの入れ子呼び出しは値を返す組み込みの引数として比較・predicate・chirpで使えます。ユーザー定義関数呼び出しの配置範囲は上記の関数実験の制限に従います。通常モード・Rust版は未対応です。
 
 ```sh
 python3 drunkspider.py run examples/text_edges.dso --experimental-functions
@@ -871,7 +894,7 @@ Pythonの `--experimental-functions` では `[part = substring(text, begin, fini
 - 3引数は左から評価・型検査します。第1引数は文字列、第2・第3引数は整数のみで、真偽値や数値表記の文字列を整数へ暗黙変換しません。必要なら別の箱で `toNumber` を使ってください。型や負値の失敗時は代入や次の箱へ進みません。
 - 各引数は変数・対応するリテラル・加算式に対応し、引用符内のカンマを保持します。引数・ローカル・共有変数の名前解決と共有代入の右辺の規則は、3引数すべてに適用します。
 - `findText` と `length` の結果も添字に使えます。検索結果が-1の場合は切り出す前に分岐してください。元の入力は変更せず、長い切り出し結果も省略しません。toStringへ渡したときだけ既存の表示上限を適用します。
-- 戻り値は文字列のままで、数値・真偽値には暗黙変換しません。`substring` は実験モードでだけ予約します。組み込みの入れ子呼び出しは比較・predicate・chirpの値引数で使えます。ユーザー定義関数呼び出しを含む式・既定値・`text[begin:finish]` のスライス構文・通常モード・Rust版は未対応です。
+- 戻り値は文字列のままで、数値・真偽値には暗黙変換しません。`substring` は実験モードでだけ予約します。組み込みの入れ子呼び出しは比較・predicate・chirpの値引数で使えます。ユーザー定義関数呼び出しの配置範囲は上記の関数実験の制限に従います。`text[begin:finish]` のスライス構文・通常モード・Rust版は未対応です。
 
 ```sh
 python3 drunkspider.py run examples/input_substring.dso --experimental-functions \
@@ -901,7 +924,7 @@ Pythonの `--experimental-functions` では `[text = replace(food, old, replacem
 - 3引数は左から評価・型検査し、整数や真偽値は暗黙変換しません。各引数に変数・リテラル・文字列どうしの加算式を指定でき、引用符内のカンマやエスケープを保持します。失敗時は代入や次の箱へ進みません。
 - 引数・ローカル・共有変数の名前解決と共有代入の右辺の規則は、3引数すべてに適用します。文字列内の `web name` は共有参照として読み替えません。
 - 長く増えた結果も省略せず保持します。toStringへ渡した場合だけ既存の表示上限を適用します。結果は文字列なので、数値に使う場合は別の箱で `toNumber` を使ってください。
-- `replace` は実験モードでだけ予約します。組み込みの入れ子呼び出しは比較・predicate・chirpの値引数で使えます。ユーザー定義関数呼び出しを含む式・既定値、通常モード・Rust版への拡張は未対応です。
+- `replace` は実験モードでだけ予約します。組み込みの入れ子呼び出しは比較・predicate・chirpの値引数で使えます。ユーザー定義関数呼び出しの配置範囲は上記の関数実験の制限に従います。通常モード・Rust版への拡張は未対応です。
 
 ```sh
 python3 drunkspider.py run examples/input_replace.dso --experimental-functions \
@@ -913,6 +936,83 @@ python3 drunkspider.py run examples/input_replace.dso --experimental-functions \
 [input_replace.dso](examples/input_replace.dso) は入力中の `"fly"` を `"coffee"` に置き換え、
 結果と元の入力を順に出力します。既存の [input_food.txt](examples/input_food.txt) なら
 `first coffee`・`first fly`、空行は2つの空文字列、EOFなら `done` です。
+
+### 開発用：Unicode NFCで正規化する
+
+Pythonの `--experimental-functions` では `normalizeNFC(text)` を使えます。
+Unicode 18.0.0のNFCで新しい文字列を返し、元の文字列は変更しません。
+
+```text
+[☕ = 0]
+[start]→[source = "e\u{301}"]→[normalized = normalizeNFC(source)]→[chirp(normalized)]→[end]
+```
+
+この例は合成済みの `é` を出力します。互換文字の変換ではなく、NFC正規化だけを行います。
+Python標準ライブラリのUnicodeデータ版には依存せず、正確なUnicode 18.0.0データを使います。
+関数を使う場合だけ、プロトタイプディレクトリで依存を導入してください。
+
+```sh
+python3 -m pip install -r requirements-experimental-functions.txt
+python3 drunkspider.py run examples/normalize_nfc.dso --experimental-functions
+```
+
+`normalizeNFC` は実験モードでだけ予約します。通常モードや他の組み込みの実行に、この依存は不要です。
+共通例 [normalize_nfc.dso](examples/normalize_nfc.dso) は、既定の合成、Hangul合成、
+結合文字の並べ替え、入力を変更しないことを示します。
+
+### 開発用：文字列を分割・結合する
+
+`--experimental-functions` では `split(text, separator)` が文字列リストを返し、
+`join(items, separator)` が文字列要素を区切り文字列で結合します。
+`split` はフラットな文字列リストを作成します。以後は添字更新、`push`、`insert`、
+`removeAt` で任意の値を含むリストへ変更できます。`removeAt` は削除した値を返します。
+`length` は要素数を返し、`chirp` と `toString` は
+`["a", "b"]` の形式で表示します。実験モードでは `[]` や `[1, "a", [true]]` のような
+空・入れ子リストリテラルも使え、要素式は左から評価します。
+
+```text
+[☕ = 0]
+[start]→[items = split("a,,b,", ",")]→[chirp(items)]→[joined = join(items, "|")]→[chirp(joined)]→[end]
+```
+
+区切り文字列が空ならUnicodeコードポイントごとに分割し、`split("", "")` は空リストになります。
+区切り文字列が空でなければ、連続・先頭・末尾の空要素を保持します。
+空リストの `join` は空文字列を返し、区切り文字列以外の型は暗黙変換しません。
+
+```sh
+python3 drunkspider.py run examples/split_join.dso --experimental-functions
+```
+
+[split_join.dso](examples/split_join.dso) は空要素、空区切り、Unicode文字、リストの長さと表示を確認します。
+空・入れ子リストや値式を含む例は
+[list_literals.dso](examples/list_literals.dso) で確認できます。
+通常モードは変更しません。リストは `split` または実験モード限定のリストリテラルで作成できます。`push` で末尾へ、`unshift(items, value)` で先頭へ、`insert(items, index, value)` で指定位置へ任意の値を追加できます。いずれも元の共有リストを変更し、値は返しません。`insert` の添字は0以上・リスト長以下、`removeAt(items, index)` の添字は0以上・リスト長未満の整数です。`removeAt` は削除した値を返します。`removeValue(items, value)` は `find` と同じ循環対応の構造比較で最初に一致した要素を削除し、一致しない場合は実行時エラーになります。`pop(items)` は末尾から、`shift(items)` は先頭から要素を削除して返し、空リストでは実行時エラーになります。`reverse(items)` は共有リストを直接逆順にし、`clear(items)` は全要素を削除します。どちらも値は返しません。`sort(items)` と `sortDescending(items)` は数値だけ、または文字列だけのリストを安定昇順・安定降順で並べ替えます。`find(items, value)` は先頭から、`findLast(items, value)` は末尾から探して、それぞれ最初・最後の一致添字を返します。`contains(items, value)` は同じ一致規則で要素の有無を真偽値で返します。見つからない場合、検索関数は `-1`、`contains` は `false` です。リスト要素との一致は循環にも対応した構造比較です。添字で要素を読み書きでき、`copyList` は外側だけを複製する浅いコピーです。[shared_lists.dso](examples/shared_lists.dso) は共有、各種変更、検索、浅いコピー、入れ子・循環リストを確認し、[list_literals.dso](examples/list_literals.dso) は空・入れ子・値式・関数呼び出しを含むリスト構築を確認します。さらに、[find_last.dso](examples/find_last.dso) は最後の一致検索、[contains.dso](examples/contains.dso) は有無の判定、[pop.dso](examples/pop.dso) は値返しと共有リストの削除、[shift.dso](examples/shift.dso) は先頭からの値返しと別名参照への反映、[remove_value.dso](examples/remove_value.dso) は最初の一致削除と構造比較、[reverse.dso](examples/reverse.dso) は共有リストを逆順にする動作、[clear.dso](examples/clear.dso) は全要素削除、[unshift.dso](examples/unshift.dso) は先頭追加と別名参照への反映を確認します。
+
+`--experimental-functions` では文字列・リストに `value[start:end]` のスライスも使えます。
+`start` と `end` は省略でき、範囲外は長さに丸めます。文字列はUnicodeコードポイント単位、
+リストは外側だけの浅いコピーです。端点を含む式は対象の後に左から一度ずつ評価します。
+負値・非整数は実行時エラーで、スライスへの代入はできません。動作例は
+[slices.dso](examples/slices.dso) です。
+文字列は `text[index]` でUnicodeコードポイント1つを読み取れます。
+負値・非整数・範囲外は実行時エラーで、文字列への添字代入はできません。
+例は [string_indexing.dso](examples/string_indexing.dso) です。
+
+### 開発用：Unicode文字の大文字・小文字を変換する
+
+`--experimental-functions` では `toUpper(text)` と `toLower(text)` が、
+Unicodeの既定の完全な大文字・小文字変換を行います。1文字が複数文字へ展開する場合や、
+小文字化が文脈に依存する場合も変換し、ロケール固有の規則や正規化は適用しません。
+
+```text
+[☕ = 0]
+[start]→[chirp(toUpper("straße"))]→[chirp(toLower("ΟΣ"))]→[end]
+```
+
+共通例 [case_mapping.dso](examples/case_mapping.dso) は、`ß` と合字の展開、
+ギリシャ語の語末シグマ、結合文字を含む文字列、および入力値の保持を確認します。
+Python版は実行環境のUnicodeデータを使います。Rust実験版はUnicode 18.0.0の
+ICU4Xデータを使うため、Unicodeデータ版によって新しい文字の結果が異なる場合があります。
+通常モードは変更しません。
 
 ### 開発用：文字列とスカラー値を比較する
 
@@ -929,7 +1029,7 @@ Pythonの `--experimental-functions` では、if/whileの条件や代入の右�
 - 比較値を左から順に評価し、中間値は次の比較に再利用します。引数・明示ローカル・自動ローカル・共有変数の名前解決を維持し、文字列内の `web name` は共有参照として収集しません。
 - `length(text) > 0`・`(length(text)) > 0`・`(length(text) > 0)`・`findText(text, "fly") >= 0` のように、値を返す組み込みを比較の左右に置けます。比較値となる組み込み呼び出し全体と比較式全体の両方を括弧で囲めます。各呼び出しは左から1回ずつ評価し、引数は既存のスカラー式または入れ子の組み込み呼び出しです。ユーザー定義関数呼び出しは未対応です。
 - 元の入力や長い文字列全体を比較します。`toString` によって省略した文字列は、その別の値として比較します。whileは更新後の値を再判定し、真側だけ従来どおり☕を消費します。
-- 比較結果の保存・単一値の否定・複数条件の組み合わせは下記の実験で扱います。比較全体の否定はNOT実験の `!(food == "coffee")` のような形式で使えます。比較値には複数の加算式を使え、加算式全体も括弧で囲めます（例：`(1 + 2 + 3) == 6`）。リスト比較は未対応です。文字列や整数だけを条件に書く暗黙の真偽値判定も追加しません。通常モード・Rust版は変更しません。
+- 比較結果の保存・単一値の否定・複数条件の組み合わせは下記の実験で扱います。比較全体の否定はNOT実験の `!(food == "coffee")` のような形式で使えます。比較値には複数の加算式を使え、加算式全体も括弧で囲めます（例：`(1 + 2 + 3) == 6`）。リストの `==` / `!=` は内容と順序で比較し、順序比較は未対応です。文字列や整数だけを条件に書く暗黙の真偽値判定も追加しません。通常モードではリストを利用できません。
 
 ```sh
 python3 drunkspider.py run examples/input_compare.dso --experimental-functions \
@@ -1106,7 +1206,7 @@ Pythonの `--experimental-functions` では、括弧で囲んだ二つ以上の�
 - predicate組み込みも短絡された箇所では実行せず、必要になった場合だけ引数を左から評価・型検査します。短絡する箇所の構文や引数個数は実行前に検査します。
 - 連鎖は再帰で深くたどらず反復で評価します。1,001条件のAND・ORを実行テストで確認していますが、これは実行時間やメモリの安全上限を保証するものではありません。
 - `((a) || (b)) && (c)` のように、複数の条件をさらに括弧で囲むと優先順を変えられます。内側のORが真でも外側の `c` は必要です。各条件の括弧は省略できません。
-- 比較値には複数の加算式を使えますが、加算式だけを真偽値条件として扱うことはできません。条件のpredicate以外の組み込み呼び出しやユーザー定義関数呼び出しを直接使う形式は未対応です。AND/OR論理式は `chirp(...)` から直接表示でき、`toString((true) && (false))` のように値返し組み込みの引数にも渡せます。論理式全体の否定はNOT実験の `!((true) && (false))` のように扱います。ユーザー定義関数の引数・returnへ論理式を直接書く形式と通常モード・Rust版への拡張は未対応です。
+- 比較値には複数の加算式を使えますが、加算式だけを真偽値条件として扱うことはできません。条件のpredicate以外の組み込み呼び出しやユーザー定義関数呼び出しを直接使う形式は未対応です。AND/OR論理式は `chirp(...)` から直接表示でき、`toString((true) && (false))` のように値返し組み込みの引数にも渡せます。論理式全体の否定はNOT実験の `!((true) && (false))` のように扱います。ユーザー定義関数の引数・returnへ論理式を直接書く形式は未対応です。Rust版の `--experimental-functions` はif/while条件と `chirp(...)` での直接表示に限り、括弧付き真偽値リテラル・数値比較への `!` とAND/ORをサポートしますが、真偽値変数・代入・関数引数/戻り値・predicate呼び出しは未対応です。
 
 ```sh
 python3 drunkspider.py run examples/input_logic.dso --experimental-functions \
@@ -1420,7 +1520,7 @@ python3 -m unittest -v test_drunkspider
 回帰テストは `examples/` ではなく、共通固定データ `../compat-tests/materials/` を読みます。
 練習用サンプルは自由に書き換えてかまいません。テストがサンプルを元に戻したり、
 テスト開始時にその内容をコピーしたりすることはありません。
-Python/Rust共通互換ランナーにはv0.2固定の47ケースに加えて、実験的な `display` 用の任意155ケースがあります。
+Python/Rust共通互換ランナーにはv0.2固定の47ケースに加えて、実験的な `display` 用の任意163ケースがあります。
 リポジトリ同梱のUnicodeデータがある場合は任意ケースも実行し、`DRUNKSPIDER_UNICODE_DATA` があれば指定先を使います。
 データが見つからない場合だけ任意ケースをスキップします。これらのケースでは、全角箱の横・縦接続、クモ絵文字の表示指定による幅の違い、
 結合文字を含むクラスタ（タグ旗と通常旗にはMn・Mc・Meをそれぞれ追加し、旗の前・両方の旗順で間に置いたMn・Mc・Me、同一Mnの反復、さらにMn・Mc・Meをそれぞれ2回連続で置いたケースと3種すべてを順方向・逆方向で連続して置いたケースも検証）、地域指標記号2個ずつの旗とVS15/VS16を追加した場合の幅、および3個目が単独で残る場合の幅（幅不明として停止）、非RGIのクモZWJ列と非修飾対象への肌色修飾子の拒否、RGI通常旗・タグ旗（イングランド、スコットランド、ウェールズ）・キーキャップ・ZWJ絵文字の幅（キーキャップはVSなし・VS15で1マス、VS16で2マス）、不完全なタグ旗の拒否、肌色修飾子・ZWJの組み合わせ、©のVS15/VS16による幅の違い、幅不明・不正な表示指定の診断、および全角文字の後の診断列がコードポイント基準であることを両CLIで照合します。
@@ -1532,6 +1632,10 @@ python3 drunkspider.py run examples/branch.dso --spidercam-step
 単一の数値比較です。未定義変数は位置付きエラーとなり、似た変数名のヒントも使えます。
 選ばなかった道は実行しませんが、構文・接続は両方とも検査します。
 到達不能判定でも条件値によらず両出口をたどります。`check` は条件を評価しません。
+複数条件は `[else if (条件)]` 箱でつなげられます。直前の条件箱の `[false]` 出口を
+`else if` 箱へ明示的につなぎ、条件と `true` / `false` 出口は `if` と同じ規則で使います。
+`[else]` は入力を唯一の出口へ通す箱で、☕を消費しません。通常箱と同じく入力・出力を
+それぞれ1本つなぎます。例は [else_if.dso](examples/else_if.dso) を参照してください。
 
 出口ラベル・stem・曲がり道の規則は `while` と同じです。
 各 `if` には異なる辺の `true`／`false` 出口がそれぞれ1本必要で、
@@ -1577,15 +1681,15 @@ and code-point offset. The source excerpt marks the opening `[` with `>>`/`<<`;
 the hint explains the zero balance and suggests checking the loop condition,
 updates, and initial supply. Already-written output is preserved. These located
 errors also work in both SpiderCam modes; failure never produces a `finished`
-frame. A false condition consumes nothing. All whiles in one execution
+frame. A false condition consumes nothing. All while/for loops in one execution
 share the same remaining caffeine. Straight paths consume none.
 The Python `execute` function returns remaining caffeine on successful
 completion; the CLI does not add it to program output.
 
-`while` accepts at most two input paths. Ordinary boxes and `[end]` accept
+`while` and `for` accept at most two input paths. Ordinary boxes and `[end]` accept
 at most one; ordinary boxes have one output and `[end]` has none. `[start]`
 has no inputs and one output. Static cycle validation removes only `while` true exits
-and rejects any remaining cycle, even one unreachable from `[start]`; this
+and `for` true exits and rejects any remaining cycle, even one unreachable from `[start]`; this
 prevents endless execution without caffeine consumption.
 CLI exit codes are 0 for success, 1 for runtime failure (including caffeine
 exhaustion), and 2 for invalid source or invocation.
@@ -1710,7 +1814,7 @@ python3 drunkspider.py run examples/unreachable.dso --strict-unreachable
 By default, the first command warns about each unreachable executable box on
 stderr, prints only `On the path!` on stdout, and exits successfully. Unreachable
 boxes are not executed, consume no caffeine, and produce no SpiderCam frames.
-Zero inputs alone are not an error for an ordinary box, `if`, `while`, or `[end]`.
+Zero inputs alone are not an error for an ordinary box, `if`, `while`, `for`, or `[end]`.
 Other syntax and connection rules still apply everywhere: missing outputs,
 extra inputs, invalid labels, and non-caffeine-consuming cycles remain errors
 even in unreachable components.
@@ -1742,12 +1846,63 @@ with the original exception as its cause; earlier or partially written output ma
 
 ## Remaining limitations
 
-Other syntax is rejected rather than ignored. In particular, `for`/`each`,
-other expressions, string-valued variables, Unicode identifiers,
-unlabeled branching, merging outside the supported `while` inputs, implicit-variable strict settings,
-graphical 2D observation, and full Unicode 18 source
-validation and cell-position diagnostics are not implemented yet. This
-restricted first slice does not establish full specification compliance.
+`for (i = 1; i <= 5; i = i + 1)` is also available with `[true]` and `[false]`
+exits. It consumes one cup before each true-path body entry, keeps the control
+variable separate from shared variables during the loop, and restores a
+same-name shared variable after the false exit. Reassigning the control
+variable in the body, reusing an enclosing loop variable, or reading the loop
+variable after the loop without an outer shared variable is a compile-time
+error. Initializer and update clauses accept simple assignments. With
+`--experimental-functions`, they also accept direct user-defined
+value-returning function calls and calls within addition expressions such as
+`index = next() + 1`, including calls nested in value-returning built-in
+arguments such as `length(nextText())` or another user-defined call such as
+`outer(inner())`, plus logical expressions such as
+`flag = (true) || (false)`. Comparison assignments are also supported, with or
+without user-defined function calls, such as `flag = next() == 1`. Logical
+expressions may call boolean-returning functions. Calls follow short-circuit
+evaluation. Logical operands require boolean return values at runtime;
+comparison expressions use the normal comparison type rules. The two forms
+can be combined, as in `(next() == 1) && (isEnabled())`.
+See [for_loop.dso](examples/for_loop.dso) and
+[for_function_calls.dso](examples/for_function_calls.dso) and
+[for_initializer_function_no_caffeine.dso](examples/for_initializer_function_no_caffeine.dso) and
+[for_initializer_function_before_caffeine_error.dso](examples/for_initializer_function_before_caffeine_error.dso) and
+[for_break_skips_update_function.dso](examples/for_break_skips_update_function.dso) and
+[for_break_restores_shared_variable.dso](examples/for_break_restores_shared_variable.dso) and
+[for_nested_break_update_scope.dso](examples/for_nested_break_update_scope.dso) and
+[for_nested_continue_update_scope.dso](examples/for_nested_continue_update_scope.dso) and
+[for_update_function_before_caffeine_error.dso](examples/for_update_function_before_caffeine_error.dso) and
+[for_builtin_arguments.dso](examples/for_builtin_arguments.dso) and
+[for_nested_function_calls.dso](examples/for_nested_function_calls.dso) and
+[for_function_condition.dso](examples/for_function_condition.dso) and
+[for_predicate_condition.dso](examples/for_predicate_condition.dso) and
+[for_comparison_condition.dso](examples/for_comparison_condition.dso) and
+[for_logical_condition.dso](examples/for_logical_condition.dso) and
+[for_condition_function_loop_variable_argument.dso](examples/for_condition_function_loop_variable_argument.dso) and
+[for_condition_nested_function_arguments.dso](examples/for_condition_nested_function_arguments.dso) and
+[for_condition_function_default_arguments.dso](examples/for_condition_function_default_arguments.dso) and
+[for_condition_explicit_argument_skips_default.dso](examples/for_condition_explicit_argument_skips_default.dso) and
+[for_condition_update_function_arguments.dso](examples/for_condition_update_function_arguments.dso) and
+[for_logical_or_condition.dso](examples/for_logical_or_condition.dso) and
+[for_mixed_logic_condition.dso](examples/for_mixed_logic_condition.dso) and
+[for_negated_function_condition.dso](examples/for_negated_function_condition.dso) and
+[for_false_function_condition_no_caffeine.dso](examples/for_false_function_condition_no_caffeine.dso) and
+[for_true_function_condition_no_caffeine.dso](examples/for_true_function_condition_no_caffeine.dso) and
+[for_non_boolean_function_condition_no_caffeine.dso](examples/for_non_boolean_function_condition_no_caffeine.dso) and
+[for_logical_header.dso](examples/for_logical_header.dso) and
+[for_comparison_header.dso](examples/for_comparison_header.dso) and
+[for_mixed_logic_header.dso](examples/for_mixed_logic_header.dso).
+
+Outside the documented experimental features, syntax is rejected rather than
+ignored. In the default mode, `each` and string/list expressions are not
+available; `each` requires `--experimental-functions`. `[break]` and
+`[continue]` are available inside loops and are compile-time errors outside
+them. Unicode identifiers, unlabeled branching, merging outside the supported
+loop inputs, implicit-variable strict settings, graphical 2D observation, and
+full Unicode 18 source validation and cell-position diagnostics are not
+implemented yet. This restricted first slice does not establish full
+specification compliance.
 Implicit-variable warnings and their strict settings are not implemented.
 The full decimal arithmetic, remaining Unicode rules, general graph validation, and
 diagnostic details need implementation and tests in later stages.

@@ -1,0 +1,16 @@
+[☕ = 0]
+function echo(value) returns
+[function start]→[return value]
+function increment(value, amount = 1) returns
+[function start]→[return value + amount]
+function relay(value) returns
+[function start]→[return echo(value)]
+
+function relay_parenthesized(value) returns
+[function start]→[return (echo(value))]
+function relay_increment(value) returns
+[function start]→[return increment(value)]
+function invert(value) returns
+[function start]→[return !(relay(value))]
+
+[start]→[assigned = relay(42)]→[chirp(assigned)]→[chirp(relay_parenthesized(42))]→[chirp(relay_increment(41))]→[chirp(invert(true))]→[chirp(invert(false))]→[end]

@@ -1,0 +1,32 @@
+{
+  "id": "coordinate-display-non-rgi-zwj-after-escaped-rgi-zwj-prefix-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/non-rgi-zwj-after-escaped-rgi-zwj-prefix.dso",
+  "args": ["--coordinate-mode", "display"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 47
+        }
+      ],
+      "contains": [
+        "U+1F577 U+200D U+1F577"
+      ],
+      "not_contains": [
+        "U+1F469",
+        "U+1F4BB",
+        "U+1F469 U+200D U+1F4BB",
+        "U+1F469 U+200D U+1F4BB U+1F577"
+      ]
+    }
+  }
+}

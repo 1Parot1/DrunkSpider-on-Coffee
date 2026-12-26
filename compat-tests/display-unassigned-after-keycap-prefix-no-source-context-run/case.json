@@ -1,0 +1,32 @@
+{
+  "id": "coordinate-display-unassigned-after-keycap-prefix-no-source-context-run",
+  "command": ["run"],
+  "source": "../display-coordinate-fixtures/unassigned-after-keycap-prefix.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": ["unassigned code point U+0378", "U+0378"],
+      "not_contains": [
+        "U+0031",
+        "U+FE0F",
+        "U+20E3",
+        "  2 | ",
+        ">>",
+        "source context omitted"
+      ]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+[☕ = 0]
+function keepGoing() returns
+[function start]→[web calls = calls + 1]→[chirp(calls)]→[return true]
+[start]→[web calls = 0]→[for (i = 0; keepGoing(); i = i + 1)]─[true]→[chirp(99)]→[continue]
+                                                      │
+                                                      [false]
+                                                      ↓
+                                                      [end]

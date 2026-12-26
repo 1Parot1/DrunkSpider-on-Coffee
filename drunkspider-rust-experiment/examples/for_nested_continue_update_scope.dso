@@ -1,0 +1,10 @@
+[☕ = 6]
+function advanceOuter() returns
+[function start]→[web outerUpdates = outerUpdates + 1]→[return 1]
+function advanceInner() returns
+[function start]→[web innerUpdates = innerUpdates + 1]→[return 1]
+[start]→[web outerUpdates = 0]→[web innerUpdates = 0]→[for (outer = 0; outer < 2; outer = outer + advanceOuter())]─[true]→[for (inner = 0; inner < 2; inner = inner + advanceInner())]─[true]→[continue]
+                                                        │                                                                                     │
+                                                        [false]                                                                               [false]
+                                                        ↓                                                                                     ↓
+                                                        [chirp(outerUpdates)]→[chirp(innerUpdates)]→[end]                                    [chirp(innerUpdates)]→[continue]

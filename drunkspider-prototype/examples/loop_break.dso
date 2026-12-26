@@ -1,0 +1,6 @@
+[☕ = 1]
+[start]→[while (true)]─[true]→[break]
+        │
+        [false]
+        ↓
+        [chirp(7)]→[end]

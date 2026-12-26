@@ -1,0 +1,44 @@
+{
+  "id": "coordinate-display-unknown-width-clusters-after-prefixes-of-different-display-width-no-source-context-check",
+  "command": ["check"],
+  "source": "../display-coordinate-fixtures/unknown-width-clusters-after-prefixes-of-different-display-width.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 22
+        },
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 3,
+          "column": 22
+        }
+      ],
+      "contains": [
+        "U+1F577 U+200D U+1F577",
+        "unassigned code point U+0378",
+        "U+0378"
+      ],
+      "not_contains": [
+        "U+754C",
+        "U+0041",
+        "U+1F577 U+200D U+1F577 U+0378",
+        "U+0378 U+1F577 U+200D U+1F577",
+        "  2 | ",
+        "  3 | ",
+        ">>",
+        "source context omitted"
+      ]
+    }
+  }
+}

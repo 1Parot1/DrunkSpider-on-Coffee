@@ -1,0 +1,8 @@
+[☕ = 2]
+function nextText() returns
+[function start]→[web calls = calls + 1]→[return "x"]
+[start]→[web calls = 0]→[for (i = length(nextText()); i < 3; i = length(nextText()) + i)]─[true]→[chirp(i)]→[continue]
+                        │
+                        [false]
+                        ↓
+                        [chirp(calls)]→[end]

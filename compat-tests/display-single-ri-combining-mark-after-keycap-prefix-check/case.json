@@ -1,0 +1,25 @@
+{
+  "id": "coordinate-display-single-ri-combining-mark-after-keycap-prefix-check",
+  "command": ["check"],
+  "source": "../display-coordinate-fixtures/single-ri-combining-mark-after-keycap-prefix.dso",
+  "args": ["--coordinate-mode", "display"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": ["single regional indicator", "U+1F1E6 U+0308"],
+      "not_contains": ["U+0031", "U+20E3"]
+    }
+  }
+}

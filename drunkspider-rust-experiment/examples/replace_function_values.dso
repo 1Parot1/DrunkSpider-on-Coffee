@@ -1,0 +1,5 @@
+[☕ = 0]
+function rewrite(text) returns
+[function start]→[return replace(text, "fly", "coffee")]
+
+[start]→[source = "fly fly"]→[chirp(replace(source, "fly", "coffee"))]→[chirp(rewrite("first fly"))]→[chirp(replace("aaa", "aa", "b"))]→[chirp(replace("a", "a", "aa"))]→[chirp(replace("coffee", "f", ""))]→[chirp(replace("a,b", ",", "+"))]→[chirp(replace("e\u{301}", "\u{301}", "X"))]→[chirp(replace("e\u{301}", "\u{E9}", "X"))]→[chirp(trim(replace("  fly  ", "fly", "coffee")))]→[replace("discarded", "x", "y")]→[chirp(source)]→[end]

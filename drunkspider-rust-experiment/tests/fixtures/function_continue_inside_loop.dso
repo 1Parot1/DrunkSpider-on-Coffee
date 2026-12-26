@@ -1,0 +1,9 @@
+[☕ = 3]
+function count_up()
+[function start]→[for (i = 0; i < 3; i = i + 1)]─[true]→[chirp(i)]→[continue]
+                  │
+                  [false]
+                  ↓
+                  [return]
+
+[start]→[count_up()]→[end]

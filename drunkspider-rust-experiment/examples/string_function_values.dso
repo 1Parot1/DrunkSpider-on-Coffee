@@ -1,0 +1,13 @@
+[☕ = 0]
+function identity(value) returns
+[function start]→[return value]
+function greet(name, greeting = "Hello, " + name + "!") returns
+[function start]→[return greeting + " Welcome!"]
+function matches_true(value) returns
+[function start]→[return value == "true"]
+function matches_number(value) returns
+[function start]→[return value == 42]
+function precedes(left, right) returns
+[function start]→[return left < right]
+
+[start]→[chirp(greet("Alice, Bob"))]→[chirp(identity("true"))]→[chirp(identity("42"))]→[chirp(matches_true("true"))]→[chirp(matches_true(true))]→[chirp(matches_number("42"))]→[chirp(matches_number(42))]→[chirp(precedes("a", "b"))]→[end]

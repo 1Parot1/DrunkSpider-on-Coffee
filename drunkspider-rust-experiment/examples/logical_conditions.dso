@@ -1,0 +1,8 @@
+[☕ = 0]
+
+// NOT, AND, and OR can be combined in conditions.
+[start]→[web stock = 1]→[if ((! (1 < 2)) || ((1 + 1 < 3) && (2 < 3)))]─[true]→[chirp(!true)]→[chirp(0 + 1 < 2 + 1 <= 3)]→[chirp((1 < 2) && (2 < 3))]→[chirp("販売できるよ！")]→[end]
+                                                  │
+                                                  [false]
+                                                  ↓
+                                                  [chirp("売り切れ！")]→[end]

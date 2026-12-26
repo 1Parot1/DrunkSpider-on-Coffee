@@ -1,0 +1,6 @@
+[☕ = 0]
+function describe(text = trim(web raw), size = length(text), replaced = replace(text, "fee", "tea"), label = toString(size), nested = toString(length(text)), found = containsText(text, "coffee")) returns
+[function start]→[chirp(found)]→[return replaced + label + nested]
+function set_raw()
+[function start]→[raw = "  coffee  "]→[return]
+[start]→[chirp(describe("coffee"))]→[set_raw()]→[chirp(describe())]→[end]

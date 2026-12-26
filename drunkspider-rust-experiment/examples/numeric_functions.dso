@@ -1,5 +1,8 @@
 [☕ = 0]
 function add(left, right) returns
-[function start]→[return left + right]
+[function start]→[return left + (right + 1)]
 
-[start]→[answer = add(20, 22)]→[chirp(answer)]→[end]
+function inspect(count) returns
+[function start]→[chirp(count)]→[chirp(web count)]→[return web count + count]
+
+[start]→[web count = 10]→[chirp(1 + (2 + 3))]→[answer = add(20 + (1 + 1), 18 + 1)]→[chirp(answer)]→[chirp(add(20, 22))]→[answer = inspect(web count + 10)]→[chirp(answer)]→[chirp(web count)]→[end]

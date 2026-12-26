@@ -78,6 +78,287 @@ fn compare(
     actual
 }
 
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_shared_list_operations_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/shared_lists.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(
+        result.stdout,
+        "inserted\n[\"first\", \"changed\", \"b\", 42, \"tail\", \"function\"]\n[\"first\", true, \"b\", 42, \"tail\", \"function\"]\n[-2, 3, 3, 10]\n[10, 3, 3, -2]\n[\"a\", \"b\", \"b\", \"あ\"]\n[\"あ\", \"b\", \"b\", \"a\"]\n[]\n0\n-1\n1\n-1\n-1\n0\n0\n[[\"shared\"]]\n[[\"shared\"], <cycle>]\n"
+            .as_bytes()
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_find_last_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/find_last.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(result.stdout, b"2\n-1\n-1\n-1\n1\n1\n");
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_contains_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/contains.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(
+        result.stdout,
+        b"true\nfalse\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\n"
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_pop_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/pop.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(
+        result.stdout,
+        b"b\n[\"a\"]\n[\"n\", \"e\", \"s\", \"t\", \"e\", \"d\"]\n[\"a\"]\ntrue\n[\"a\"]\n"
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_shift_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/shift.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(
+        result.stdout,
+        b"a\n[\"b\"]\nb\n[42]\n42\n[[\"nested\"]]\n[\"nested\"]\n[]\n"
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_remove_value_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/remove_value.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(
+        result.stdout,
+        b"[\"a\", \"b\"]\n[\"a\", \"b\", [\"nested\"]]\n[\"a\", \"b\"]\n[\"a\", \"b\"]\n[\"b\"]\n"
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_reverse_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/reverse.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(
+        result.stdout,
+        b"[\"c\", \"b\", \"a\"]\n[[\"nested\"], \"a\", \"b\", \"c\"]\n[]\n"
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_list_literal_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/list_literals.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(
+        result.stdout,
+        b"[]\n[3, \"coffee\", true, [[2, 3], []], 2, 2, 1]\n[2, 3]\ntrue\n[2, 3]\n3\n[6, 7]\n"
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_slice_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/slices.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(
+        result.stdout,
+        b"[1, 2, 3]\n[0, 1]\n[4, 5]\n[0, 1, 2, 3, 4, 5]\n[]\n[]\n\
+          \xe8\x9c\x98\xe8\x9b\x9b\n[[\"shared\", \"inside\"], \"tail\"]\n\
+          [[\"shared\", \"inside\"], \"tail\", \"outside\"]\n[3]\n3\n"
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_string_indexing_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/string_indexing.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(result.stdout, "a\n蜘\n蛛\nz\n猫\n".as_bytes());
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_else_if_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let source = root.join("../drunkspider-prototype/examples/else_if.dso");
+    let result = compare(&python, &prototype, &source, &["run"], None);
+    assert_eq!(result.stdout, b"second\n");
+
+    let result = compare(
+        &python,
+        &prototype,
+        &source,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(result.stdout, b"second\n");
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory = std::env::temp_dir().join(format!(
+        "drunkspider-else-if-parity-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let fallback = directory.join("fallback.dso");
+    let fallback_source = std::fs::read_to_string(&source)
+        .unwrap()
+        .replace("[else if (true)]", "[else if (false)]");
+    std::fs::write(&fallback, fallback_source).unwrap();
+    let normal = compare(&python, &prototype, &fallback, &["run"], None);
+    let experimental = compare(
+        &python,
+        &prototype,
+        &fallback,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    std::fs::remove_file(&fallback).unwrap();
+    std::fs::remove_dir(&directory).unwrap();
+    assert_eq!(normal.stdout, b"fallback\n");
+    assert_eq!(experimental.stdout, b"fallback\n");
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_clear_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/clear.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(result.stdout, b"[]\n[[\"nested\"]]\n[]\n[]\n");
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_unshift_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/unshift.dso");
+    let result = compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+    assert_eq!(
+        result.stdout,
+        b"[\"front\", \"a\", \"b\"]\n[42, \"front\", \"a\", \"b\"]\n[true]\n[[\"nested\"], 42, \"front\", \"a\", \"b\"]\n"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "optional Linux SIGINT comparison; requires Python and the kill utility"]
@@ -311,6 +592,607 @@ fn python_and_rust_numeric_function_experiment_parity() {
         &example,
         &["run", "--experimental-functions"],
         None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_experimental_input_box_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/input_functions.dso");
+    let input_file = root.join("examples/input_food.txt");
+    let input_file = input_file.to_str().unwrap();
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &[
+            "run",
+            "--experimental-functions",
+            "--input-file",
+            input_file,
+        ],
+        None,
+    );
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        Some(b"third fly"),
+    );
+    let shared_example = root.join("examples/shared_input_functions.dso");
+    compare(
+        &python,
+        &prototype,
+        &shared_example,
+        &[
+            "run",
+            "--experimental-functions",
+            "--input-file",
+            input_file,
+        ],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_shared_function_assignments_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/shared_function_assignments.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_local_function_assignments_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/local_function_assignments.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_automatic_local_scopes_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    for example in [
+        "automatic_local_functions.dso",
+        "main_assignment_shared_names.dso",
+    ] {
+        compare(
+            &python,
+            &prototype,
+            &root.join("examples").join(example),
+            &["run", "--experimental-functions"],
+            None,
+        );
+    }
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_default_function_arguments_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/default_function_arguments.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_builtin_function_defaults_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/builtin_function_defaults.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_function_call_defaults_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/function_call_defaults.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_function_workflow_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/function_workflow.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_nested_function_arguments_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/nested_function_arguments.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_experimental_logical_condition_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/logical_conditions.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_experimental_comparison_assignment_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/comparison_assignment.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_boolean_function_values_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/boolean_function_values.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_boolean_function_conditions_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/boolean_function_conditions.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_function_comparison_conditions_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/function_comparison_conditions.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_function_comparison_return_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/function_comparison_returns.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_function_comparison_chain_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/function_comparison_chains.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_function_comparison_expressions_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example =
+        root.join("../drunkspider-prototype/examples/function_comparison_expressions.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_function_logical_expressions_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/function_logical_expressions.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_function_predicate_arguments_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/function_predicate_arguments.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_function_value_expressions_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/function_value_expressions.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_void_function_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/void_functions.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_string_function_values_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/string_function_values.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_length_function_values_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/length_function_values.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_trim_function_values_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/trim_function_values.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_to_string_function_values_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/to_string_function_values.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_replace_function_values_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/replace_function_values.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_case_mapping_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/case_mapping.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_split_join_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/split_join.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_normalize_nfc_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("../drunkspider-prototype/examples/normalize_nfc.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_substring_function_values_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/substring_function_values.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_text_predicate_function_values_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/text_predicate_function_values.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_text_search_function_values_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/text_predicate_function_values.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_numeric_conversion_function_values_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/numeric_conversion_functions.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_function_return_calls_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/function_return_calls.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions"],
+        None,
+    );
+}
+
+#[test]
+#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+fn python_and_rust_spidercam_nested_function_parity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let prototype = root.join("../drunkspider-prototype/drunkspider.py");
+    let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
+    let example = root.join("examples/spidercam_functions.dso");
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions", "--spidercam"],
+        None,
+    );
+
+    let controls = "\n".repeat(11);
+    compare(
+        &python,
+        &prototype,
+        &example,
+        &["run", "--experimental-functions", "--spidercam-step"],
+        Some(controls.as_bytes()),
     );
 }
 
@@ -589,6 +1471,50 @@ fn python_map_character_diagnostic_representations() {
                 )),
                 "{character:?} {args:?}"
             );
+        }
+    }
+    for (character, diagnostic) in [
+        (']', "unexpected closing bracket ']'"),
+        (')', "unexpected closing parenthesis ')'"),
+        ('\'', "single quotes are not string delimiters"),
+        ('"', "string literals must be inside an instruction box"),
+    ] {
+        std::fs::write(&path, common::invalid_map_character_source(character))
+            .expect("cannot write delimiter fixture");
+        for args in MODES {
+            let actual = compare(&python, &prototype, &path, args, None);
+            assert_eq!(actual.status.code(), Some(2), "{character:?} {args:?}");
+            assert!(actual.stdout.is_empty(), "{character:?} {args:?}");
+            assert!(
+                String::from_utf8(actual.stderr)
+                    .unwrap()
+                    .contains(diagnostic),
+                "{character:?} {args:?}"
+            );
+        }
+    }
+    for content in ["線", "e\u{301}"] {
+        for suffix in ["xyz)", "xyz// comment"] {
+            std::fs::write(
+                &path,
+                format!("[☕ = 0]\n[start]→[chirp(\"{content}\")]→[end] {suffix}\n"),
+            )
+            .expect("cannot write grouped-text fixture");
+            for args in MODES {
+                let actual = compare(&python, &prototype, &path, args, None);
+                assert_eq!(
+                    actual.status.code(),
+                    Some(2),
+                    "{content:?} {suffix} {args:?}"
+                );
+                assert!(actual.stdout.is_empty(), "{content:?} {suffix} {args:?}");
+                assert!(
+                    String::from_utf8(actual.stderr)
+                        .unwrap()
+                        .contains("unsupported map text \\\"xyz\\\""),
+                    "{content:?} {suffix} {args:?}"
+                );
+            }
         }
     }
     std::fs::write(&path, common::invalid_map_character_source('\u{301}'))

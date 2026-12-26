@@ -1,0 +1,35 @@
+{
+  "id": "coordinate-display-single-ri-mixed-combining-marks-mc-mn-me-after-keycap-prefix-no-source-context-check",
+  "command": ["check"],
+  "source": "../display-coordinate-fixtures/single-ri-mixed-combining-marks-mc-mn-me-after-keycap-prefix.dso",
+  "args": ["--coordinate-mode", "display", "--no-source-context"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "unknown-display-width",
+          "line": 2,
+          "column": 9
+        }
+      ],
+      "contains": [
+        "single regional indicator",
+        "U+1F1E6 U+093E U+0308 U+20DD"
+      ],
+      "not_contains": [
+        "U+0031",
+        "U+FE0F",
+        "U+20E3",
+        "  2 | ",
+        ">>",
+        "source context omitted"
+      ]
+    }
+  }
+}

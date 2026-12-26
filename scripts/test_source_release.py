@@ -67,6 +67,7 @@ class SourceArchiveUnicodeDataTests(unittest.TestCase):
                     "drunkspider-v0.3.0-source/scripts/test_release_bundle.py",
                     "drunkspider-v0.3.0-source/scripts/verify_offline.py",
                     "drunkspider-v0.3.0-source/drunkspider-prototype/examples/display-spider.dso",
+                    "drunkspider-v0.3.0-source/drunkspider-prototype/requirements-experimental-functions.txt",
                     "drunkspider-v0.3.0-source/drunkspider-v0.3.0-verification.txt",
                 }
             )

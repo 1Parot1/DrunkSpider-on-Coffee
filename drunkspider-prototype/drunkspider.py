@@ -20,14 +20,43 @@ IDENTIFIER = r"[A-Za-z_][A-Za-z_0-9]*"
 INTEGER = r"[0-9]+"
 VALUE = rf"(?:{INTEGER}|{IDENTIFIER})"
 CONFIG = re.compile(r"\[☕ *= *([0-9]+) *\]")
-BOX = re.compile(r'\[((?:"(?:[^"\\]|\\.)*"|[^\[\]"])*)\]')
-
-
-def _box_is_incomplete_at_line_end(line: str, start: int) -> bool:
-    depth = 0
+def _box_error_source_offset(line: str, start: int) -> int | None:
+    depth = 1
     quoted = False
     escaped = False
-    for character in line[start:]:
+    quote_start = None
+    nested_start = None
+    for index, character in enumerate(line[start + 1:], start + 1):
+        if quoted:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                quoted = False
+                quote_start = None
+        elif character == '"':
+            quoted = True
+            quote_start = index
+        elif character == "[":
+            if nested_start is None:
+                nested_start = index
+            depth += 1
+        elif character == "]":
+            depth -= 1
+            if depth == 0:
+                return nested_start
+    return quote_start if quoted else None
+
+
+def scan_box(line: str, start: int) -> tuple[str, int] | None:
+    if start >= len(line) or line[start] != "[":
+        return None
+    depth = 1
+    quoted = False
+    escaped = False
+    for index in range(start + 1, len(line)):
+        character = line[index]
         if quoted:
             if escaped:
                 escaped = False
@@ -42,12 +71,15 @@ def _box_is_incomplete_at_line_end(line: str, start: int) -> bool:
         elif character == "]":
             depth -= 1
             if depth == 0:
-                return False
-    return depth > 0
+                return line[start + 1:index], index + 1
+    return None
+
+
 EXPRESSION = rf"{VALUE}(?: *\+ *{VALUE})?"
 ASSIGN = re.compile(rf"(?:(?:🕸|web) +)?({IDENTIFIER}) *= *({EXPRESSION})")
 COMPARISON = re.compile(rf"({VALUE}) *(<=|>=|==|!=|<|>) *({VALUE})")
-CONDITIONAL = re.compile(r"(while|if) *\( *(.*?) *\)")
+CONDITIONAL = re.compile(r"(while|else if|if) *\( *(.*?) *\)")
+EACH_HEADER = re.compile(rf"each +({IDENTIFIER}) +in +(.+)")
 CHIRP = re.compile(rf"chirp\( *({VALUE}) *\)")
 CHIRP_STRING = re.compile(r'chirp\( *("(?:[^"\\]|\\.)*") *\)')
 FUNCTION_DECLARATION = re.compile(rf" *function +({IDENTIFIER})\( *(.*?) *\)( +returns)? *")
@@ -71,16 +103,22 @@ CALL = (
 FUNCTION_CALL_PATTERN = rf"({IDENTIFIER})\( *(.*) *\)"
 FUNCTION_CALL = re.compile(FUNCTION_CALL_PATTERN)
 CALL_ASSIGN = re.compile(rf"(?:(?:🕸|web|local) +)?({IDENTIFIER}) *= *{CALL}")
+INDEX_ASSIGN = re.compile(rf"({IDENTIFIER}(?:\[[^\[\]]+\])+)\s*=\s*(.+)")
 RETURN = re.compile(r"return(?: +(.+))?")
 EAT = re.compile(rf"eat +(🪰|fly) +as +(web +)?({IDENTIFIER})")
 VALUE_BUILTIN_ARITY = {
     "toNumber": 1, "canConvertToNumber": 1, "toString": 1, "trim": 1, "length": 1,
+    "normalizeNFC": 1, "split": 2, "join": 2, "copyList": 1, "removeAt": 2, "pop": 1, "shift": 1,
+    "find": 2, "findLast": 2, "contains": 2,
+    "toUpper": 1, "toLower": 1,
     "containsText": 2, "startsWith": 2, "endsWith": 2,
     "findText": 2, "findTextLast": 2,
     "substring": 3, "replace": 3,
 }
 VALUE_BUILTINS = frozenset(VALUE_BUILTIN_ARITY)
-PREDICATE_BUILTINS = frozenset({"canConvertToNumber", "containsText", "startsWith", "endsWith"})
+PREDICATE_BUILTINS = frozenset({
+    "canConvertToNumber", "contains", "containsText", "startsWith", "endsWith",
+})
 BUILTIN_ARGUMENT = PARENTHESIZED_SCALAR_EXPRESSION
 BUILTIN_ARGUMENTS = rf"(?:{BUILTIN_ARGUMENT}(?: *, *{BUILTIN_ARGUMENT})*)?"
 VALUE_CALL_PATTERN = rf"({'|'.join(sorted(VALUE_BUILTINS))})\( *({BUILTIN_ARGUMENTS}) *\)"
@@ -94,14 +132,19 @@ TRIM_WHITE_SPACE = (
     "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
     "\u2028\u2029\u202f\u205f\u3000"
 )
-BRANCH_LABELS = {"if": ("true", "false"), "while": ("true", "false"), "eat": ("input", "done")}
-RuntimeValue = int | str | bool
+BRANCH_LABELS = {
+    "if": ("true", "false"), "while": ("true", "false"),
+    "for": ("true", "false"), "each": ("true", "false"),
+    "eat": ("input", "done"),
+}
+RuntimeValue = int | str | bool | list["RuntimeValue"]
 FUNCTION_RESERVED_NAMES = frozenset({
-    "start", "end", "chirp", "while", "if", "web", "function", "return", "weave", "publish",
+    "start", "end", "chirp", "while", "for", "each", "break", "continue", "if", "else", "web", "function", "return", "weave", "publish",
     "true", "false", "local", "eat", "input", "done", "coffee", "cf", "home", "fly",
+    "push", "unshift", "insert", "removeValue", "reverse", "clear", "sort", "sortDescending",
 }) | VALUE_BUILTINS
 ALIAS_RESERVED_NAMES = frozenset({"coffee", "cf", "web", "home", "fly"})
-RESERVED_VARIABLE_NAMES = ALIAS_RESERVED_NAMES
+RESERVED_VARIABLE_NAMES = ALIAS_RESERVED_NAMES | frozenset({"break", "continue"})
 MAX_CALL_DEPTH = 256
 ARROWS = {"→": (0, 1), "←": (0, -1), "↓": (1, 0), "↑": (-1, 0)}
 WIRE_PORTS = {
@@ -333,13 +376,21 @@ class Diagnostic:
 class CompileError(SpiderError):
     def __init__(
         self, message: str | tuple[Diagnostic, ...], *, warnings: tuple[Diagnostic, ...] = (),
+        box_offset: int | None = None,
     ):
         self.warnings = warnings
         self.diagnostics = () if isinstance(message, str) else message
+        self.box_offset = box_offset
         super().__init__(
             message if isinstance(message, str)
             else "\n".join(str(diagnostic) for diagnostic in message)
         )
+
+
+class StringLiteralError(CompileError):
+    def __init__(self, message: str, offset: int):
+        self.offset = offset
+        super().__init__(message)
 
 
 @lru_cache(maxsize=1)
@@ -390,6 +441,41 @@ class ExecutionInterrupted(SpiderError):
 
 
 @dataclass(frozen=True)
+class FunctionArgumentFrame:
+    kind: str
+    expressions: tuple[str, ...]
+    index: int = 0
+    value: RuntimeValue | None = None
+    values: tuple[RuntimeValue, ...] = ()
+    name: str = ""
+    negated: bool = False
+
+
+@dataclass(frozen=True)
+class FunctionCallContinuation:
+    name: str
+    arguments: tuple[str, ...]
+    argument_index: int
+    argument_values: tuple[RuntimeValue, ...]
+    argument_frames: tuple[FunctionArgumentFrame, ...]
+
+
+@dataclass(frozen=True)
+class FunctionComparisonOperand:
+    function_name: str = ""
+    arguments: tuple[str, ...] = ()
+    expression: str = ""
+    function_expression: bool = False
+
+
+@dataclass(frozen=True)
+class FunctionComparisonChain:
+    operands: tuple[FunctionComparisonOperand, ...]
+    operators: tuple[str, ...]
+    negated: bool = False
+
+
+@dataclass(frozen=True)
 class Instruction:
     kind: str
     value: str = ""
@@ -398,13 +484,33 @@ class Instruction:
     shared: bool = False
     local: bool = False
     logic: tuple[tuple[str, int | None], ...] = ()
+    logic_negated: bool = False
+    function_logic_index: int | None = None
+    function_logic_result: RuntimeValue = False
     function_call: bool = False
     function_negated: bool = False
     function_comparison_operator: str = ""
     function_comparison_operand: str = ""
     function_comparison_on_left: bool = False
     function_comparison_value: RuntimeValue | None = None
+    function_comparison_second_name: str = ""
+    function_comparison_second_arguments: tuple[str, ...] = ()
+    function_comparison_second_call: bool = False
     function_comparison_negated: bool = False
+    function_comparison_chain: FunctionComparisonChain | None = None
+    function_comparison_chain_index: int = 0
+    function_comparison_chain_previous: RuntimeValue | None = None
+    function_expression: bool = False
+    pending_function_calls: tuple[FunctionCallContinuation, ...] = ()
+    default_parameter_index: int | None = None
+    for_initial: str = ""
+    for_update: str = ""
+    for_initial_logic: tuple[tuple[str, int | None], ...] = ()
+    for_initial_logic_negated: bool = False
+    for_initial_comparison_chain: FunctionComparisonChain | None = None
+    for_update_logic: tuple[tuple[str, int | None], ...] = ()
+    for_update_logic_negated: bool = False
+    for_update_comparison_chain: FunctionComparisonChain | None = None
 
 
 @dataclass(frozen=True)
@@ -482,15 +588,52 @@ def convert_integer(value: RuntimeValue) -> int | None:
     return None
 
 
-def format_runtime_value(value: RuntimeValue) -> str:
+def format_runtime_value(value: RuntimeValue, active_lists: set[int] | None = None) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, list):
+        active_lists = set() if active_lists is None else active_lists
+        identity = id(value)
+        if identity in active_lists:
+            return "<cycle>"
+        active_lists.add(identity)
+        try:
+            items = (
+                '"' + item.replace("\\", "\\\\").replace('"', '\\"')
+                .replace("\n", "\\n").replace("\t", "\\t") + '"'
+                if isinstance(item, str) else format_runtime_value(item, active_lists)
+                for item in value
+            )
+            return "[" + ", ".join(items) + "]"
+        finally:
+            active_lists.remove(identity)
     return value if isinstance(value, str) else format(Decimal(value), "f")
 
 
 def to_string_value(value: RuntimeValue) -> str:
     text = format_runtime_value(value)
     return text if len(text) <= TO_STRING_LIMIT else text[:TO_STRING_LIMIT - 1] + "…"
+
+
+def runtime_values_equal(
+    left: RuntimeValue, right: RuntimeValue, visited: set[tuple[int, int]] | None = None,
+) -> bool:
+    if type(left) is not type(right):
+        return False
+    if not isinstance(left, list):
+        return left == right
+    if left is right:
+        return True
+    if visited is None:
+        visited = set()
+    pair = (id(left), id(right))
+    if pair in visited:
+        return True
+    visited.add(pair)
+    return len(left) == len(right) and all(
+        runtime_values_equal(left_item, right_item, visited)
+        for left_item, right_item in zip(left, right)
+    )
 
 
 def parse_value(value: str) -> str:
@@ -510,6 +653,7 @@ def parse_string(literal: str) -> str:
             result.append(char)
             position += 1
             continue
+        escape_offset = position
         position += 1
         escaped = literal[position]
         if escaped in escapes:
@@ -518,21 +662,32 @@ def parse_string(literal: str) -> str:
         elif escaped == "u":
             match = re.match(r"u\{([0-9a-fA-F]{1,6})\}", literal[position:])
             if match is None:
-                raise CompileError("invalid Unicode escape")
+                raise StringLiteralError("invalid Unicode escape", escape_offset)
             value = int(match.group(1), 16)
             if value > 0x10FFFF or 0xD800 <= value <= 0xDFFF:
-                raise CompileError("Unicode escape is not a scalar value")
+                raise StringLiteralError("Unicode escape is not a scalar value", escape_offset)
             result.append(chr(value))
             position += len(match.group(0))
         else:
-            raise CompileError(f"unsupported escape: \\{escaped}")
+            raise StringLiteralError(f"unsupported escape: \\{escaped}", escape_offset)
     return "".join(result)
 
 
-def validate_function_expression(expression: str) -> None:
+def validate_function_expression(expression: str, line_number: int) -> None:
     for operand in value_expression_leaf_operands(expression):
         if re.fullmatch(STRING_LITERAL, operand):
             parse_string(operand)
+        elif (list_items := list_literal_parts(operand)) is not None:
+            for item in list_items:
+                validate_function_argument_expression(item, line_number)
+        elif sliced := slice_expression_parts(operand):
+            validate_function_argument_expression(sliced[0], line_number)
+            for endpoint in sliced[1:]:
+                if endpoint is not None:
+                    validate_function_argument_expression(endpoint, line_number)
+        elif indexed := index_expression_parts(operand):
+            validate_function_expression(indexed[0], line_number)
+            validate_function_expression(indexed[1], line_number)
         else:
             call = FUNCTION_CALL.fullmatch(unwrap_outer_parentheses(operand))
             if call is not None and call.group(1) not in VALUE_BUILTINS:
@@ -565,15 +720,18 @@ def compile_logic(expression: str, line_number: int) -> tuple[tuple[str, int | N
                     name, arguments_text, _ = predicate
                     parse_builtin_arguments(name, arguments_text, line_number)
                 else:
-                    if not (
-                        re.fullmatch(SCALAR_VALUE, operand)
-                        or LOGICAL_NOT.fullmatch(operand)
-                        or logical_comparison_not_parts(operand)
-                        or logical_expression_not_parts(operand)
-                        or comparison_parts(operand)
-                    ):
-                        raise CompileError("unsupported logical operand")
-                    validate_expression(operand, line_number)
+                    function_call = function_call_expression_parts(operand, line_number)
+                    function_chain = function_comparison_chain_parts(operand, line_number)
+                    if function_call is None and function_chain is None:
+                        if not (
+                            re.fullmatch(SCALAR_VALUE, operand)
+                            or LOGICAL_NOT.fullmatch(operand)
+                            or logical_comparison_not_parts(operand)
+                            or logical_expression_not_parts(operand)
+                            or comparison_parts(operand)
+                        ):
+                            raise CompileError("unsupported logical operand")
+                        validate_expression(operand, line_number)
                 steps.append((operand, None))
                 pos = end
                 need_operand = False
@@ -638,7 +796,10 @@ def comparison_parts(
             and not logical_expression_not_parts(operand)
             and not (
                 allow_function_calls
-                and FUNCTION_CALL.fullmatch(unwrap_outer_parentheses(operand))
+                and (
+                    FUNCTION_CALL.fullmatch(unwrap_outer_parentheses(operand))
+                    or contains_function_call_in_argument(operand, 0)
+                )
             )
         ):
             return None
@@ -744,6 +905,125 @@ def value_builtin_call_parts(expression: str) -> tuple[str, str] | None:
     return opening.group(1), call[0]
 
 
+def bracket_access_parts(expression: str) -> tuple[str, str] | None:
+    expression = expression.strip(" ")
+    if not expression.endswith("]"):
+        return None
+    brackets: list[int] = []
+    quoted = False
+    escaped = False
+    matching_open = None
+    for position, character in enumerate(expression):
+        if quoted:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                quoted = False
+        elif character == '"':
+            quoted = True
+        elif character == "[":
+            brackets.append(position)
+        elif character == "]":
+            if not brackets:
+                return None
+            opening = brackets.pop()
+            if position == len(expression) - 1:
+                matching_open = opening
+    if quoted or brackets or matching_open is None:
+        return None
+    base = expression[:matching_open].strip(" ")
+    contents = expression[matching_open + 1:-1].strip(" ")
+    return (base, contents) if base else None
+
+
+def slice_endpoint_parts(contents: str) -> tuple[str, str] | None:
+    parentheses = 0
+    brackets = 0
+    quoted = False
+    escaped = False
+    separator = None
+    for position, character in enumerate(contents):
+        if quoted:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                quoted = False
+        elif character == '"':
+            quoted = True
+        elif character == "(":
+            parentheses += 1
+        elif character == ")":
+            parentheses -= 1
+        elif character == "[":
+            brackets += 1
+        elif character == "]":
+            brackets -= 1
+        elif character == ":" and parentheses == 0 and brackets == 0:
+            if separator is not None:
+                return None
+            separator = position
+    if separator is None:
+        return None
+    return (
+        contents[:separator].strip(" "),
+        contents[separator + 1:].strip(" "),
+    )
+
+
+def slice_expression_parts(
+    expression: str,
+) -> tuple[str, str | None, str | None] | None:
+    access = bracket_access_parts(expression)
+    if access is None:
+        return None
+    endpoints = slice_endpoint_parts(access[1])
+    if endpoints is None:
+        return None
+    return access[0], endpoints[0] or None, endpoints[1] or None
+
+
+def index_expression_parts(expression: str) -> tuple[str, str] | None:
+    access = bracket_access_parts(expression)
+    if access is None or not access[1] or slice_endpoint_parts(access[1]) is not None:
+        return None
+    return access
+
+
+def list_literal_parts(expression: str) -> tuple[str, ...] | None:
+    expression = expression.strip(" ")
+    if not expression.startswith("["):
+        return None
+    bracket_depth = 0
+    quoted = False
+    escaped = False
+    for position, character in enumerate(expression):
+        if quoted:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                quoted = False
+        elif character == '"':
+            quoted = True
+        elif character == "[":
+            bracket_depth += 1
+        elif character == "]":
+            bracket_depth -= 1
+            if bracket_depth == 0:
+                if position != len(expression) - 1:
+                    return None
+                contents = expression[1:position].strip(" ")
+                return split_builtin_arguments(contents)
+            if bracket_depth < 0:
+                return None
+    return None
+
+
 def value_expression_parts(expression: str) -> tuple[str, ...] | None:
     unwrapped = unwrap_outer_parentheses(expression)
     if unwrapped != expression and _has_top_level_addition(unwrapped):
@@ -752,6 +1032,7 @@ def value_expression_parts(expression: str) -> tuple[str, ...] | None:
     operands: list[str] = []
     start = 0
     depth = 0
+    bracket_depth = 0
     quoted = False
     escaped = False
     position = 0
@@ -776,7 +1057,13 @@ def value_expression_parts(expression: str) -> tuple[str, ...] | None:
             depth -= 1
             if depth < 0:
                 return None
-        elif character == "+" and depth == 0:
+        elif character == "[":
+            bracket_depth += 1
+        elif character == "]":
+            bracket_depth -= 1
+            if bracket_depth < 0:
+                return None
+        elif character == "+" and depth == 0 and bracket_depth == 0:
             operand = expression[start:position].strip(" ")
             if not _is_value_expression_operand(operand):
                 return None
@@ -784,15 +1071,29 @@ def value_expression_parts(expression: str) -> tuple[str, ...] | None:
             start = position + 1
         position += 1
     final_operand = expression[start:].strip(" ")
-    if depth or quoted or not _is_value_expression_operand(final_operand):
+    if depth or bracket_depth or quoted or not _is_value_expression_operand(final_operand):
         return None
     operands.append(final_operand)
     return tuple(operands)
 
 
 def _is_value_expression_operand(operand: str) -> bool:
-    if re.fullmatch(SCALAR_VALUE, operand) or value_builtin_call_parts(operand) is not None:
+    if (
+        re.fullmatch(SCALAR_VALUE, operand)
+        or value_builtin_call_parts(operand) is not None
+        or list_literal_parts(operand) is not None
+    ):
         return True
+    if sliced := slice_expression_parts(operand):
+        return (
+            _is_value_expression_operand(sliced[0])
+            and all(
+                endpoint is None or _is_value_expression_operand(endpoint)
+                for endpoint in sliced[1:]
+            )
+        )
+    if indexed := index_expression_parts(operand):
+        return all(_is_value_expression_operand(part) for part in indexed)
     unwrapped = unwrap_outer_parentheses(operand)
     return (
         unwrapped != operand
@@ -805,6 +1106,7 @@ def _is_value_expression_operand(operand: str) -> bool:
 
 def _has_top_level_addition(expression: str) -> bool:
     depth = 0
+    bracket_depth = 0
     quoted = False
     escaped = False
     for character in expression:
@@ -821,7 +1123,11 @@ def _has_top_level_addition(expression: str) -> bool:
             depth += 1
         elif character == ")":
             depth -= 1
-        elif character == "+" and depth == 0:
+        elif character == "[":
+            bracket_depth += 1
+        elif character == "]":
+            bracket_depth -= 1
+        elif character == "+" and depth == 0 and bracket_depth == 0:
             return True
     return False
 
@@ -837,6 +1143,33 @@ def value_expression_leaf_operands(expression: str) -> tuple[str, ...]:
                 pending.append(unwrapped)
             else:
                 leaves.append(operand)
+    return tuple(leaves)
+
+
+def default_expression_leaf_operands(expression: str, line_number: int) -> tuple[str, ...]:
+    leaves: list[str] = []
+    pending = [expression]
+    while pending:
+        current = unwrap_outer_parentheses(pending.pop())
+        call = function_call_expression_parts(current, line_number)
+        if call is not None:
+            pending.extend(reversed(call[1]))
+            continue
+        if (list_items := list_literal_parts(current)) is not None:
+            pending.extend(reversed(list_items))
+            continue
+        if sliced := slice_expression_parts(current):
+            pending.extend(reversed(tuple(part for part in sliced if part is not None)))
+            continue
+        terms = function_argument_addition_parts(current)
+        if terms is not None:
+            pending.extend(reversed(terms))
+            continue
+        builtin = value_builtin_call_parts(current)
+        if builtin is not None:
+            pending.extend(reversed(split_builtin_arguments(builtin[1])))
+            continue
+        leaves.append(current)
     return tuple(leaves)
 
 
@@ -950,15 +1283,64 @@ def validate_expression(expression: str, line_number: int = 0) -> None:
             ):
                 name, arguments_text = builtin
                 parse_builtin_arguments(name, arguments_text, line_number)
+            elif (list_items := list_literal_parts(operand)) is not None:
+                for item in list_items:
+                    validate_builtin_argument(item, line_number)
+            elif sliced := slice_expression_parts(operand):
+                for part in sliced:
+                    if part is not None:
+                        validate_builtin_argument(part, line_number)
             elif operand.startswith('"'):
                 parse_string(operand)
             else:
                 parse_value(operand)
 
 
+def function_comparison_chain_parts(
+    expression: str, line_number: int,
+) -> FunctionComparisonChain | None:
+    negated = False
+    negation = re.match(r"! *\(", expression)
+    if negation is not None:
+        group = parenthesized_parts(expression, negation.end() - 1)
+        if group is not None and not expression[group[1]:].strip(" "):
+            expression = group[0].strip(" ")
+            negated = True
+    comparison = comparison_parts(
+        unwrap_outer_parentheses(expression),
+        allow_function_calls=True,
+    )
+    if comparison is None:
+        return None
+    operands, operators = comparison
+    parsed_operands: list[FunctionComparisonOperand] = []
+    has_function_call = False
+    for operand in operands:
+        function_call = function_call_expression_parts(operand, line_number)
+        if function_call is not None:
+            has_function_call = True
+            name, arguments, _ = function_call
+            parsed_operands.append(FunctionComparisonOperand(name, arguments))
+            continue
+        if contains_function_call_in_argument(operand, line_number):
+            validate_function_argument_expression(operand, line_number)
+            has_function_call = True
+            parsed_operands.append(FunctionComparisonOperand(
+                expression=operand, function_expression=True,
+            ))
+        else:
+            validate_expression(operand, line_number)
+            parsed_operands.append(FunctionComparisonOperand(expression=operand))
+    if not has_function_call:
+        return None
+    return FunctionComparisonChain(tuple(parsed_operands), tuple(operators), negated)
+
+
 def function_comparison_parts(
     expression: str, line_number: int,
-) -> tuple[str, tuple[str, ...], str, str, bool, bool] | None:
+) -> tuple[
+    str, tuple[str, ...], str, str, bool, bool, tuple[str, tuple[str, ...]] | None,
+] | None:
     negated = False
     negation = re.match(r"! *\(", expression)
     if negation is not None:
@@ -979,9 +1361,31 @@ def function_comparison_parts(
     ]
     if not function_calls:
         return None
-    if len(function_calls) != 1 or len(operators) != 1:
-        raise CompileError(
-            f"line {line_number}: comparisons support one function call in a single comparison"
+    if len(operators) != 1:
+        return None
+    if len(function_calls) == 2:
+        if [index for index, _ in function_calls] != [0, 1]:
+            raise CompileError(
+                f"line {line_number}: function calls must be direct comparison operands"
+            )
+        parsed_calls: list[tuple[str, tuple[str, ...]]] = []
+        for _, function_call in function_calls:
+            name, arguments_text = function_call.groups()
+            arguments = tuple(
+                unwrap_outer_parentheses(argument)
+                for argument in split_builtin_arguments(arguments_text)
+            )
+            for argument in arguments:
+                validate_function_argument_expression(argument, line_number)
+            parsed_calls.append((name, arguments))
+        return (
+            parsed_calls[0][0],
+            parsed_calls[0][1],
+            operators[0],
+            "",
+            True,
+            negated,
+            parsed_calls[1],
         )
     function_index, function_call = function_calls[0]
     name, arguments_text = function_call.groups()
@@ -990,10 +1394,10 @@ def function_comparison_parts(
         for argument in split_builtin_arguments(arguments_text)
     )
     for argument in arguments:
-        validate_function_expression(argument)
+        validate_function_argument_expression(argument, line_number)
     other_operand = operands[1 - function_index]
     validate_expression(other_operand, line_number)
-    return name, arguments, operators[0], other_operand, function_index == 0, negated
+    return name, arguments, operators[0], other_operand, function_index == 0, negated, None
 
 
 def builtin_arity_message(name: str) -> str:
@@ -1009,6 +1413,7 @@ def split_builtin_arguments(text: str) -> tuple[str, ...]:
     arguments: list[str] = []
     start = 0
     depth = 0
+    bracket_depth = 0
     quoted = False
     escaped = False
     for position, character in enumerate(text):
@@ -1025,7 +1430,11 @@ def split_builtin_arguments(text: str) -> tuple[str, ...]:
             depth += 1
         elif character == ")":
             depth -= 1
-        elif character == "," and depth == 0:
+        elif character == "[":
+            bracket_depth += 1
+        elif character == "]":
+            bracket_depth -= 1
+        elif character == "," and depth == 0 and bracket_depth == 0:
             arguments.append(text[start:position].strip(" "))
             start = position + 1
     arguments.append(text[start:].strip(" "))
@@ -1043,13 +1452,51 @@ def logical_predicate_parts(expression: str) -> tuple[str, str, bool] | None:
 
 
 def conditional_parts(content: str) -> tuple[str, str] | None:
-    opening = re.match(r"(while|if) *\(", content)
+    opening = re.match(r"(while|else if|if) *\(", content)
     if opening is None:
         return None
     condition = parenthesized_parts(content, opening.end() - 1)
     if condition is None or content[condition[1]:].strip(" "):
         return None
-    return opening.group(1), condition[0].strip(" ")
+    kind = "if" if opening.group(1) == "else if" else opening.group(1)
+    return kind, condition[0].strip(" ")
+
+
+def for_header_parts(content: str) -> tuple[str, str, str] | None:
+    opening = re.match(r"for *\(", content)
+    if opening is None:
+        return None
+    header = parenthesized_parts(content, opening.end() - 1)
+    if header is None or content[header[1]:].strip(" "):
+        return None
+    parts: list[str] = []
+    start = depth = bracket_depth = 0
+    quoted = escaped = False
+    for position, character in enumerate(header[0]):
+        if quoted:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                quoted = False
+        elif character == '"':
+            quoted = True
+        elif character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+        elif character == "[":
+            bracket_depth += 1
+        elif character == "]":
+            bracket_depth -= 1
+        elif character == ";" and depth == 0 and bracket_depth == 0:
+            parts.append(header[0][start:position].strip(" "))
+            start = position + 1
+    parts.append(header[0][start:].strip(" "))
+    if len(parts) != 3 or not all(parts):
+        return None
+    return parts[0], parts[1], parts[2]
 
 
 def parse_builtin_arguments(name: str, text: str, line_number: int) -> tuple[str, ...]:
@@ -1060,23 +1507,46 @@ def parse_builtin_arguments(name: str, text: str, line_number: int) -> tuple[str
     if len(arguments) != VALUE_BUILTIN_ARITY[name]:
         raise CompileError(f"line {line_number}: {builtin_arity_message(name)}")
     for argument in arguments:
-        if nested_call := value_builtin_call_parts(argument):
-            parse_builtin_arguments(nested_call[0], nested_call[1], line_number)
-        elif comparison_parts(argument) is not None:
-            validate_expression(argument, line_number)
-        elif (
-            logical_comparison_not_parts(argument)
-            or logical_expression_not_parts(argument)
-            or LOGICAL_NOT.fullmatch(argument)
-            or logical_predicate_parts(argument)
-        ):
-            validate_expression(argument, line_number)
-        elif logical_expression := logical_expression_parts(argument):
-            compile_logic(logical_expression, line_number)
-        elif value_expression_parts(argument) is not None:
-            validate_expression(argument, line_number)
+        validate_builtin_argument(argument, line_number)
+    return arguments
+
+
+def validate_builtin_argument(argument: str, line_number: int) -> None:
+    if nested_call := value_builtin_call_parts(argument):
+        parse_builtin_arguments(nested_call[0], nested_call[1], line_number)
+    elif comparison_parts(argument) is not None:
+        validate_expression(argument, line_number)
+    elif (
+        logical_comparison_not_parts(argument)
+        or logical_expression_not_parts(argument)
+        or LOGICAL_NOT.fullmatch(argument)
+        or logical_predicate_parts(argument)
+    ):
+        validate_expression(argument, line_number)
+    elif logical_expression := logical_expression_parts(argument):
+        compile_logic(logical_expression, line_number)
+    elif contains_function_call_in_argument(argument, line_number):
+        validate_function_argument_expression(argument, line_number)
+    elif value_expression_parts(argument) is not None:
+        validate_expression(argument, line_number)
+    else:
+        raise CompileError(f"line {line_number}: unsupported or invalid builtin argument")
+
+
+def parse_function_builtin_arguments(
+    name: str, text: str, line_number: int,
+) -> tuple[str, ...]:
+    arguments = tuple(
+        unwrap_outer_parentheses(argument)
+        for argument in split_builtin_arguments(text)
+    )
+    if len(arguments) != VALUE_BUILTIN_ARITY[name]:
+        raise CompileError(f"line {line_number}: {builtin_arity_message(name)}")
+    for argument in arguments:
+        if contains_function_call_in_argument(argument, line_number):
+            validate_function_argument_expression(argument, line_number)
         else:
-            raise CompileError(f"line {line_number}: unsupported or invalid builtin argument")
+            validate_builtin_argument(argument, line_number)
     return arguments
 
 
@@ -1089,10 +1559,14 @@ def function_call_expression_parts(
     call_expression = negation.group(1) if negation is not None else expression
     if negation is not None:
         call_expression = unwrap_outer_parentheses(call_expression)
-    call = FUNCTION_CALL.fullmatch(call_expression)
-    if call is None:
+    opening = re.match(rf"({IDENTIFIER})\(", call_expression)
+    if opening is None:
         return None
-    name, arguments_text = call.groups()
+    call_parts = parenthesized_parts(call_expression, opening.end() - 1)
+    if call_parts is None or call_expression[call_parts[1]:].strip(" "):
+        return None
+    name = opening.group(1)
+    arguments_text = call_parts[0]
     if name in FUNCTION_RESERVED_NAMES:
         return None
     arguments = tuple(
@@ -1100,8 +1574,154 @@ def function_call_expression_parts(
         for argument in split_builtin_arguments(arguments_text)
     )
     for argument in arguments:
-        validate_function_expression(argument)
+        validate_function_argument_expression(argument, line_number)
     return name, arguments, negated
+
+
+def function_calls_in_expression(
+    expression: str, line_number: int,
+) -> tuple[tuple[str, tuple[str, ...], bool], ...]:
+    calls: list[tuple[str, tuple[str, ...], bool]] = []
+    pending = [expression]
+    while pending:
+        current = unwrap_outer_parentheses(pending.pop())
+        call = function_call_expression_parts(current, line_number)
+        if call is not None:
+            calls.append(call)
+            pending.extend(call[1])
+            continue
+        if (list_items := list_literal_parts(current)) is not None:
+            pending.extend(list_items)
+            continue
+        if sliced := slice_expression_parts(current):
+            pending.extend(part for part in sliced if part is not None)
+            continue
+        if predicate := logical_predicate_parts(current):
+            if predicate[2]:
+                pending.extend(split_builtin_arguments(predicate[1]))
+                continue
+        builtin = value_builtin_call_parts(current)
+        if builtin is not None:
+            pending.extend(parse_function_builtin_arguments(
+                builtin[0], builtin[1], line_number,
+            ))
+            continue
+        terms = function_argument_addition_parts(current)
+        if terms is not None:
+            pending.extend(terms)
+    return tuple(calls)
+
+
+def function_argument_addition_parts(expression: str) -> tuple[str, ...] | None:
+    unwrapped = unwrap_outer_parentheses(expression)
+    if unwrapped != expression and _has_top_level_addition(unwrapped):
+        expression = unwrapped
+    terms: list[str] = []
+    start = 0
+    depth = 0
+    bracket_depth = 0
+    quoted = False
+    escaped = False
+    for position, character in enumerate(expression):
+        if quoted:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                quoted = False
+        elif character == '"':
+            quoted = True
+        elif character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+        elif character == "[":
+            bracket_depth += 1
+        elif character == "]":
+            bracket_depth -= 1
+        elif character == "+" and depth == 0 and bracket_depth == 0:
+            term = expression[start:position].strip(" ")
+            if not term:
+                raise CompileError("unsupported or invalid expression")
+            terms.append(term)
+            start = position + 1
+    if not terms:
+        return None
+    final_term = expression[start:].strip(" ")
+    if depth or bracket_depth or quoted or not final_term:
+        raise CompileError("unsupported or invalid expression")
+    terms.append(final_term)
+    return tuple(terms)
+
+
+def validate_function_argument_expression(expression: str, line_number: int) -> None:
+    terms = function_argument_addition_parts(expression)
+    if terms is not None:
+        for term in terms:
+            validate_function_argument_expression(term, line_number)
+        return
+    call = function_call_expression_parts(expression, line_number)
+    if call is not None:
+        if call[2]:
+            raise CompileError(f"line {line_number}: unsupported or invalid expression")
+        return
+    if predicate := logical_predicate_parts(expression):
+        if predicate[2]:
+            for argument in split_builtin_arguments(predicate[1]):
+                validate_function_argument_expression(argument, line_number)
+            return
+    builtin = value_builtin_call_parts(unwrap_outer_parentheses(expression))
+    if builtin is not None:
+        parse_function_builtin_arguments(builtin[0], builtin[1], line_number)
+        return
+    if (list_items := list_literal_parts(expression)) is not None:
+        for item in list_items:
+            validate_function_argument_expression(item, line_number)
+        return
+    if sliced := slice_expression_parts(expression):
+        for part in sliced:
+            if part is not None:
+                validate_function_argument_expression(part, line_number)
+        return
+    if contains_function_call_in_argument(expression, line_number):
+        raise CompileError(f"line {line_number}: unsupported or invalid expression")
+    validate_function_expression(expression, line_number)
+
+
+def contains_function_call_in_argument(expression: str, line_number: int) -> bool:
+    if function_call_expression_parts(expression, line_number) is not None:
+        return True
+    if predicate := logical_predicate_parts(expression):
+        if any(
+            contains_function_call_in_argument(argument, line_number)
+            for argument in split_builtin_arguments(predicate[1])
+        ):
+            return True
+    terms = function_argument_addition_parts(expression)
+    if terms is not None:
+        return any(
+            contains_function_call_in_argument(term, line_number)
+            for term in terms
+        )
+    if (list_items := list_literal_parts(expression)) is not None:
+        return any(
+            contains_function_call_in_argument(item, line_number)
+            for item in list_items
+        )
+    if sliced := slice_expression_parts(expression):
+        return any(
+            contains_function_call_in_argument(part, line_number)
+            for part in sliced
+            if part is not None
+        )
+    builtin = value_builtin_call_parts(unwrap_outer_parentheses(expression))
+    if builtin is not None:
+        return any(
+            contains_function_call_in_argument(argument, line_number)
+            for argument in split_builtin_arguments(builtin[1])
+        )
+    return False
 
 
 def parse_instruction(
@@ -1116,24 +1736,142 @@ def parse_instruction(
     content = content.strip(" ")
     if content in ("start", "end"):
         return Instruction(content)
+    if content in ("break", "continue"):
+        return Instruction(content)
+    if content == "else":
+        return Instruction("else")
+    if content.startswith("each"):
+        if not experimental_functions:
+            raise CompileError(f"line {line_number}: each requires --experimental-functions")
+        header = EACH_HEADER.fullmatch(content)
+        if header is None:
+            raise CompileError(f"line {line_number}: expected each item in expression")
+        name, expression = header.groups()
+        validate_function_argument_expression(expression, line_number)
+        return Instruction("each", expression, name=name, function_expression=True)
+    if content.startswith("for"):
+        parts = for_header_parts(content)
+        if parts is None:
+            raise CompileError(
+                f"line {line_number}: expected for (initialization; condition; update)"
+            )
+        initialization = parse_instruction(
+            parts[0], line_number, experimental_functions=experimental_functions,
+            function_map=function_map,
+        )
+        update = parse_instruction(
+            parts[2], line_number, experimental_functions=experimental_functions,
+            function_map=function_map,
+        )
+        if (
+            initialization.kind not in ("assign", "value_builtin", "call")
+            or update.kind not in ("assign", "value_builtin", "call")
+            or initialization.name != update.name
+            or initialization.shared or initialization.local
+            or update.shared or update.local
+            or (
+                initialization.function_call
+                and initialization.function_comparison_chain is None
+                and initialization.kind != "call"
+            )
+            or (
+                initialization.function_expression
+                and initialization.kind != "assign"
+            )
+            or (
+                update.function_call
+                and update.function_comparison_chain is None
+                and update.kind != "call"
+            )
+            or (
+                update.function_expression
+                and update.kind != "assign"
+            )
+        ):
+            raise CompileError(
+                f"line {line_number}: for initialization and update must be plain assignments "
+                "to the same loop variable"
+            )
+        condition = parse_instruction(
+            f"if ({parts[1]})", line_number,
+            experimental_functions=experimental_functions,
+            function_map=function_map,
+        )
+        if condition.kind != "if":
+            raise CompileError(f"line {line_number}: unsupported for condition")
+        initial_expression = (
+            initialization.value
+            if initialization.kind == "assign"
+            else f"{initialization.value}({', '.join(initialization.arguments)})"
+        )
+        update_expression = (
+            update.value
+            if update.kind == "assign"
+            else f"{update.value}({', '.join(update.arguments)})"
+        )
+        return replace(
+            condition, kind="for", name=initialization.name,
+            for_initial=initial_expression, for_update=update_expression,
+            for_initial_logic=initialization.logic,
+            for_initial_logic_negated=initialization.logic_negated,
+            for_initial_comparison_chain=initialization.function_comparison_chain,
+            for_update_logic=update.logic,
+            for_update_logic_negated=update.logic_negated,
+            for_update_comparison_chain=update.function_comparison_chain,
+        )
     if experimental_functions:
+        if mutator := FUNCTION_CALL.fullmatch(content):
+            name, argument_text = mutator.groups()
+            arity = {
+                "push": 2, "unshift": 2, "insert": 3, "removeValue": 2,
+                "reverse": 1, "clear": 1, "sort": 1, "sortDescending": 1,
+            }.get(name)
+            if arity is not None:
+                arguments = split_builtin_arguments(argument_text)
+                if len(arguments) != arity:
+                    raise CompileError(
+                        f"line {line_number}: {name} expects exactly {arity} arguments"
+                    )
+                for argument in arguments:
+                    validate_function_argument_expression(argument, line_number)
+                return Instruction(name, arguments=arguments)
         assigned_builtin = VALUE_CALL_ASSIGN.fullmatch(content)
         builtin_call_match = VALUE_CALL.fullmatch(content)
         builtin_call = None
         if builtin_call_match is None:
             candidate_call = value_builtin_call_parts(content)
             if candidate_call is not None and any(
-                (parts := value_expression_parts(argument)) is not None and len(parts) > 1
+                (
+                    (parts := value_expression_parts(argument)) is not None and len(parts) > 1
+                ) or index_expression_parts(argument) is not None
                 for argument in split_builtin_arguments(candidate_call[1])
+            ) or (
+                candidate_call is not None
+                and contains_function_call_in_argument(content, line_number)
             ):
                 builtin_call = candidate_call
         if assigned_builtin is not None or builtin_call is not None:
             if assigned_builtin is not None:
                 destination, name, expression = assigned_builtin.groups()
+                nested_expression = f"{name}({expression})"
+                if contains_function_call_in_argument(nested_expression, line_number):
+                    validate_function_argument_expression(nested_expression, line_number)
+                    return Instruction(
+                        "assign", nested_expression, destination,
+                        shared=content.startswith(("web ", "🕸 ")),
+                        local=content.startswith("local "),
+                        function_expression=True,
+                    )
             else:
                 assert builtin_call is not None
                 name, expression = builtin_call
                 destination = ""
+                nested_expression = f"{name}({expression})"
+                if contains_function_call_in_argument(nested_expression, line_number):
+                    validate_function_argument_expression(nested_expression, line_number)
+                    return Instruction(
+                        "evaluate", nested_expression, function_expression=True,
+                    )
             arguments = parse_builtin_arguments(name, expression, line_number)
             return Instruction(
                 "value_builtin", name, destination, arguments,
@@ -1163,13 +1901,30 @@ def parse_instruction(
                     and group[1] == len(expression)
                 ):
                     expression = group[0].strip(" ")
+                if function_chain := function_comparison_chain_parts(expression, line_number):
+                    first_call = next(
+                        (operand for operand in function_chain.operands if operand.function_name),
+                        None,
+                    )
+                    return Instruction(
+                        "return_comparison",
+                        first_call.function_name if first_call is not None else "",
+                        arguments=first_call.arguments if first_call is not None else (),
+                        function_call=first_call is not None,
+                        function_comparison_chain=function_chain,
+                    )
                 if function_comparison := function_comparison_parts(expression, line_number):
-                    name, arguments, operator, operand, on_left, negated = function_comparison
+                    (
+                        name, arguments, operator, operand, on_left, negated,
+                        second_call,
+                    ) = function_comparison
                     return Instruction(
                         "return_comparison", name, arguments=arguments,
                         function_comparison_operator=operator,
                         function_comparison_operand=operand,
                         function_comparison_on_left=on_left,
+                        function_comparison_second_name=second_call[0] if second_call else "",
+                        function_comparison_second_arguments=second_call[1] if second_call else (),
                         function_comparison_negated=negated,
                     )
                 negation = re.match(r"! *", expression)
@@ -1186,12 +1941,17 @@ def parse_instruction(
                     if function_comparison := function_comparison_parts(
                         comparison_expression, line_number,
                     ):
-                        name, arguments, operator, operand, on_left, negated = function_comparison
+                        (
+                            name, arguments, operator, operand, on_left, negated,
+                            second_call,
+                        ) = function_comparison
                         return Instruction(
                             "return_comparison", name, arguments=arguments,
                             function_comparison_operator=operator,
                             function_comparison_operand=operand,
                             function_comparison_on_left=on_left,
+                            function_comparison_second_name=second_call[0] if second_call else "",
+                            function_comparison_second_arguments=second_call[1] if second_call else (),
                             function_comparison_negated=negated,
                         )
                     if comparison_parts(candidate, allow_function_calls=True) is not None:
@@ -1217,6 +1977,22 @@ def parse_instruction(
                     return Instruction(
                         "return_call", name, arguments=arguments, function_negated=negated,
                     )
+                logical_expression = logical_expression_parts(expression)
+                logic_negated = False
+                if logical_expression is None:
+                    logical_expression = logical_expression_not_parts(expression)
+                    logic_negated = logical_expression is not None
+                if logical_expression is not None:
+                    return Instruction(
+                        "return", expression,
+                        logic=compile_logic(logical_expression, line_number),
+                        logic_negated=logic_negated,
+                    )
+                if contains_function_call_in_argument(expression, line_number):
+                    validate_function_argument_expression(expression, line_number)
+                    return Instruction(
+                        "return", expression, function_expression=True,
+                    )
                 if (
                     comparison_parts(expression)
                     or logical_comparison_not_parts(expression)
@@ -1226,8 +2002,13 @@ def parse_instruction(
                     or LOGICAL_NOT.fullmatch(expression)
                 ):
                     validate_expression(expression, line_number)
+                elif contains_function_call_in_argument(expression, line_number):
+                    validate_function_argument_expression(expression, line_number)
+                    return Instruction(
+                        "return", expression, function_expression=True,
+                    )
                 else:
-                    validate_function_expression(expression)
+                    validate_function_expression(expression, line_number)
             return Instruction("return", expression)
         assigned_call = CALL_ASSIGN.fullmatch(content)
         call = FUNCTION_CALL.fullmatch(content)
@@ -1246,12 +2027,19 @@ def parse_instruction(
                     for argument in split_builtin_arguments(arguments_text)
                 )
                 for argument in arguments:
-                    validate_function_expression(argument)
+                    validate_function_argument_expression(argument, line_number)
                 return Instruction(
                     "call", name, destination, arguments,
                     content.startswith(("web ", "🕸 ")),
                     content.startswith("local "),
                 )
+    if experimental_functions and (index_assignment := INDEX_ASSIGN.fullmatch(content)):
+        target, expression = index_assignment.groups()
+        if index_expression_parts(target) is None:
+            raise CompileError(f"line {line_number}: unsupported indexed assignment")
+        validate_function_argument_expression(target, line_number)
+        validate_function_argument_expression(expression, line_number)
+        return Instruction("index_assign", expression, target)
     assignment_pattern = FUNCTION_ASSIGN if experimental_functions else ASSIGN
     if assignment := assignment_pattern.fullmatch(content):
         expression = assignment.group(2)
@@ -1266,9 +2054,26 @@ def parse_instruction(
                     function_call=True,
                     function_negated=negated,
                 )
+            if function_chain := function_comparison_chain_parts(expression, line_number):
+                first_call = next(
+                    (operand for operand in function_chain.operands if operand.function_name),
+                    None,
+                )
+                return Instruction(
+                    "assign", first_call.function_name if first_call is not None else "",
+                    assignment.group(1),
+                    arguments=first_call.arguments if first_call is not None else (),
+                    shared=content.startswith(("web ", "🕸 ")),
+                    local=content.startswith("local "),
+                    function_call=first_call is not None,
+                    function_comparison_chain=function_chain,
+                )
             function_comparison = function_comparison_parts(expression, line_number)
             if function_comparison is not None:
-                name, arguments, operator, operand, on_left, negated = function_comparison
+                (
+                    name, arguments, operator, operand, on_left, negated,
+                    second_call,
+                ) = function_comparison
                 return Instruction(
                     "assign", name, assignment.group(1), arguments=arguments,
                     shared=content.startswith(("web ", "🕸 ")),
@@ -1277,9 +2082,23 @@ def parse_instruction(
                     function_comparison_operator=operator,
                     function_comparison_operand=operand,
                     function_comparison_on_left=on_left,
+                    function_comparison_second_name=second_call[0] if second_call else "",
+                    function_comparison_second_arguments=second_call[1] if second_call else (),
                     function_comparison_negated=negated,
                 )
+            if contains_function_call_in_argument(expression, line_number):
+                validate_function_argument_expression(expression, line_number)
+                return Instruction(
+                    "assign", expression, assignment.group(1),
+                    shared=content.startswith(("web ", "🕸 ")),
+                    local=experimental_functions and content.startswith("local "),
+                    function_expression=True,
+                )
         logical_expression = logical_expression_parts(expression)
+        logic_negated = False
+        if logical_expression is None:
+            logical_expression = logical_expression_not_parts(expression)
+            logic_negated = logical_expression is not None
         logic = compile_logic(logical_expression, line_number) if logical_expression else ()
         if not logic:
             if predicate := logical_predicate_parts(expression):
@@ -1291,6 +2110,7 @@ def parse_instruction(
             shared=content.startswith(("web ", "🕸 ")),
             local=experimental_functions and content.startswith("local "),
             logic=logic,
+            logic_negated=logic_negated,
         )
     if experimental_functions:
         branch = conditional_parts(content)
@@ -1299,6 +2119,8 @@ def parse_instruction(
         branch = conditional.groups() if conditional else None
     if branch is not None:
         kind, condition = branch
+        if kind == "else if":
+            kind = "if"
         if experimental_functions:
             if logical_expression := logical_expression_parts(condition):
                 return Instruction(kind, condition, logic=compile_logic(logical_expression, line_number))
@@ -1306,13 +2128,23 @@ def parse_instruction(
                 validate_expression(condition, line_number)
                 return Instruction(kind, condition)
             if logical_expression_not_parts(condition):
-                validate_expression(condition, line_number)
-                return Instruction(kind, condition)
+                logical_expression = logical_expression_not_parts(condition)
+                assert logical_expression is not None
+                return Instruction(
+                    kind, condition,
+                    logic=compile_logic(logical_expression, line_number),
+                    logic_negated=True,
+                )
             if LOGICAL_NOT.fullmatch(condition):
                 validate_expression(condition, line_number)
                 return Instruction(kind, condition)
             if predicate := logical_predicate_parts(condition):
                 name, arguments_text, _ = predicate
+                if contains_function_call_in_argument(condition, line_number):
+                    validate_function_argument_expression(condition, line_number)
+                    return Instruction(
+                        kind, condition, function_expression=True,
+                    )
                 arguments = parse_builtin_arguments(name, arguments_text, line_number)
                 return Instruction(kind, condition, arguments=arguments)
             function_call = function_call_expression_parts(condition, line_number)
@@ -1322,18 +2154,38 @@ def parse_instruction(
                     kind, name, arguments=arguments, function_call=True,
                     function_negated=negated,
                 )
+            function_comparison_chain = function_comparison_chain_parts(
+                condition, line_number,
+            )
+            if function_comparison_chain is not None:
+                first_call = next(
+                    (operand for operand in function_comparison_chain.operands if operand.function_name),
+                    None,
+                )
+                return Instruction(
+                    kind,
+                    first_call.function_name if first_call is not None else "",
+                    arguments=first_call.arguments if first_call is not None else (),
+                    function_call=first_call is not None,
+                    function_comparison_chain=function_comparison_chain,
+                )
             if re.fullmatch(rf"(?:{IDENTIFIER}|web +{IDENTIFIER})", condition):
                 return Instruction(kind, condition)
         if condition not in ("true", "false"):
             if experimental_functions:
                 function_comparison = function_comparison_parts(condition, line_number)
                 if function_comparison is not None:
-                    name, arguments, operator, operand, on_left, negated = function_comparison
+                    (
+                        name, arguments, operator, operand, on_left, negated,
+                        second_call,
+                    ) = function_comparison
                     return Instruction(
                         kind, name, arguments=arguments, function_call=True,
                         function_comparison_operator=operator,
                         function_comparison_operand=operand,
                         function_comparison_on_left=on_left,
+                        function_comparison_second_name=second_call[0] if second_call else "",
+                        function_comparison_second_arguments=second_call[1] if second_call else (),
                         function_comparison_negated=negated,
                     )
                 comparison = comparison_parts(condition)
@@ -1349,7 +2201,14 @@ def parse_instruction(
                 parse_value(comparison.group(3))
         return Instruction(kind, condition)
     if output_string := CHIRP_STRING.fullmatch(content):
-        return Instruction("chirp_string", parse_string(output_string.group(1)))
+        try:
+            text = parse_string(output_string.group(1))
+        except StringLiteralError as cause:
+            raise CompileError(
+                str(cause),
+                box_offset=output_string.start(1) + cause.offset + 1,
+            ) from cause
+        return Instruction("chirp_string", text)
     output_pattern = FUNCTION_CHIRP if experimental_functions else CHIRP
     if output := output_pattern.fullmatch(content):
         expression = output.group(1)
@@ -1361,24 +2220,54 @@ def parse_instruction(
                     "call_chirp", name, arguments=arguments,
                     function_negated=negated,
                 )
+            if function_comparison_chain := function_comparison_chain_parts(
+                expression, line_number,
+            ):
+                first_call = next(
+                    (operand for operand in function_comparison_chain.operands if operand.function_name),
+                    None,
+                )
+                return Instruction(
+                    "call_chirp",
+                    first_call.function_name if first_call is not None else "",
+                    arguments=first_call.arguments if first_call is not None else (),
+                    function_call=first_call is not None,
+                    function_comparison_chain=function_comparison_chain,
+                )
             if function_comparison := function_comparison_parts(expression, line_number):
-                name, arguments, operator, operand, on_left, negated = function_comparison
+                (
+                    name, arguments, operator, operand, on_left, negated,
+                    second_call,
+                ) = function_comparison
                 return Instruction(
                     "call_chirp", name, arguments=arguments, function_call=True,
                     function_comparison_operator=operator,
                     function_comparison_operand=operand,
                     function_comparison_on_left=on_left,
+                    function_comparison_second_name=second_call[0] if second_call else "",
+                    function_comparison_second_arguments=second_call[1] if second_call else (),
                     function_comparison_negated=negated,
+                )
+            logical_expression = logical_expression_parts(expression)
+            logic_negated = False
+            if logical_expression is None:
+                logical_expression = logical_expression_not_parts(expression)
+                logic_negated = logical_expression is not None
+            if logical_expression is not None:
+                return Instruction(
+                    "chirp", expression,
+                    logic=compile_logic(logical_expression, line_number),
+                    logic_negated=logic_negated,
+                )
+            if contains_function_call_in_argument(expression, line_number):
+                validate_function_argument_expression(expression, line_number)
+                return Instruction(
+                    "chirp", expression, function_expression=True,
                 )
             if comparison_parts(expression) is not None:
                 validate_expression(expression, line_number)
                 return Instruction("chirp", expression)
-            if expression.startswith("(") and value_expression_parts(expression) is None:
-                return Instruction("chirp", expression, logic=compile_logic(expression, line_number))
             if logical_comparison_not_parts(expression):
-                validate_expression(expression, line_number)
-                return Instruction("chirp", expression)
-            if logical_expression_not_parts(expression):
                 validate_expression(expression, line_number)
                 return Instruction("chirp", expression)
             if LOGICAL_NOT.fullmatch(expression):
@@ -1511,25 +2400,28 @@ def parse_map(
                 cell_sources[row, column] = source_column
                 source_cells[row, source_column] = column
                 cell_chars[row, column] = "["
-                match = BOX.match(line, source_column)
-                if match is None:
-                    raise error(
-                        (
+                box = scan_box(line, source_column)
+                if box is None:
+                    error_offset = _box_error_source_offset(line, source_column)
+                    if error_offset is not None:
+                        raise CompileError((Diagnostic(
                             row,
-                            len(line)
-                            if _box_is_incomplete_at_line_end(line, source_column)
-                            else column,
-                        ),
+                            error_offset + 1,
+                            "expected an instruction box",
+                            "Check matching brackets and string quotes.",
+                        ),))
+                    raise error(
+                        (row, column),
                         "expected an instruction box",
                         "Check matching brackets and string quotes.",
                     )
                 try:
                     instruction = parse_instruction(
-                        match.group(1), row, experimental_functions=experimental_functions,
+                        box[0], row, experimental_functions=experimental_functions,
                         function_map=function_map,
                     )
                 except CompileError as cause:
-                    content = match.group(1)
+                    content = box[0]
                     if content.strip(" ") in (
                         ("true", "false", "input", "done") if experimental_functions else ("true", "false")
                     ) and content != content.strip(" "):
@@ -1559,34 +2451,59 @@ def parse_map(
                                 str(cause).removeprefix(f"line {row}: "),
                                 f"Guess: this command may be a typo for {name}.",
                             ) from cause
+                    parse_message = str(cause).removeprefix(f"line {row}: ")
+                    if parse_message == "expected an instruction box" or parse_message.startswith(
+                        "unsupported or invalid box"
+                    ):
+                        error_offset = _box_error_source_offset(line, source_column)
+                        if error_offset is not None:
+                            raise CompileError((Diagnostic(
+                                row,
+                                error_offset + 1,
+                                "expected an instruction box",
+                                "Check matching brackets and string quotes.",
+                            ),)) from cause
+                    if cause.box_offset is not None:
+                        raise CompileError((Diagnostic(
+                            row,
+                            source_column + cause.box_offset + 1,
+                            str(cause),
+                            "Check the box syntax and the prototype's supported instructions.",
+                        ),)) from cause
                     raise error(
                         (row, column), str(cause).removeprefix(f"line {row}: "),
                         "Check the box syntax and the prototype's supported instructions.",
                     ) from cause
-                token = line[source_column:match.end()]
+                token = line[source_column:box[1]]
                 if display_width is None:
                     segments = tuple((offset, offset + 1, 1) for offset in range(len(token)))
                 else:
                     try:
                         segments = display_width.display_segments(token)
                     except ValueError as cause:
-                        points = _format_codepoints(token)
+                        failed_cluster = getattr(cause, "cluster", None)
+                        if not isinstance(failed_cluster, str):
+                            failed_cluster = token
+                        reason = getattr(cause, "reason", None)
+                        if not isinstance(reason, str):
+                            reason = str(cause)
+                        points = _format_codepoints(failed_cluster)
                         unknown_width_diagnostics.append(diagnostic(
                             (row, column),
-                            f"cannot determine display width for instruction box ({points}): {cause}",
+                            f"cannot determine display width for instruction box ({points}): {reason}",
                             "Use only clusters supported by the experimental Unicode 18.0 width rules.",
                         ))
                         unknown_width_rows.append(row)
                         unknown_width_rows_isolated &= (
                             not line[:source_column].strip(" ")
-                            and not line[match.end():].strip(" ")
+                            and not line[box[1]:].strip(" ")
                         )
                         break
                 box_width = sum(width for _, _, width in segments)
                 if box_width <= 0:
                     raise error((row, column), "instruction box has no display cells")
                 boxes.append((row, column, column + box_width, instruction))
-                source_positions.append((source_column, match.end()))
+                source_positions.append((source_column, box[1]))
                 cell_offset = 0
                 for start, end, width in segments:
                     source_start = source_column + start
@@ -1604,12 +2521,12 @@ def parse_map(
                         source_cells[row, offset] = cell_start
                     cell_offset += width
                 if display_width is None:
-                    for offset in range(source_column, match.end()):
+                    for offset in range(source_column, box[1]):
                         if not line[offset].isascii():
                             uncertain.setdefault(row, column + offset - source_column)
                             break
                 column += box_width
-                source_column = match.end()
+                source_column = box[1]
                 continue
             if char in ARROWS:
                 cell_sources[row, column] = source_column
@@ -1643,6 +2560,51 @@ def parse_map(
                     raise error(
                         (row, column), "comments must be on their own line",
                         "Move // and its text to a separate line; comment lines cannot bridge path gaps.",
+                    )
+                if char == "]":
+                    raise error(
+                        (row, column),
+                        "unexpected closing bracket ']'",
+                        "Remove the unmatched closing bracket.",
+                    )
+                if char == ")":
+                    raise error(
+                        (row, column),
+                        "unexpected closing parenthesis ')'",
+                        "Remove the unmatched closing parenthesis.",
+                    )
+                if char == "'":
+                    raise error(
+                        (row, column),
+                        "single quotes are not string delimiters",
+                        "Use double quotes for string literals.",
+                    )
+                if char == '"':
+                    raise error(
+                        (row, column),
+                        "string literals must be inside an instruction box",
+                        "Move the string literal inside a supported instruction box.",
+                    )
+                run_end = source_column + 1
+                while run_end < len(line):
+                    next_char = line[run_end]
+                    if (
+                        next_char == " "
+                        or next_char == "["
+                        or next_char in ARROWS
+                        or next_char in WIRE_PORTS
+                        or next_char in ("]", ")", "'", '"')
+                        or line.startswith("//", run_end)
+                    ):
+                        break
+                    run_end += 1
+                run = line[source_column:run_end]
+                if len(run) > 1:
+                    safe_run, _ = _escape_external_content(run)
+                    raise error(
+                        (row, column),
+                        f'unsupported map text "{safe_run}"',
+                        "Use instruction boxes, arrows, or supported wire characters; text is not skipped.",
                     )
                 raise error(
                     (row, column), f"unsupported map character {char!r}",
@@ -1886,22 +2848,25 @@ def parse_map(
             )
             for position in positions
         ))
-    seen: set[int] = set()
-    pending = [starts[0]]
-    while pending:
-        current = pending.pop()
-        if current not in seen:
-            seen.add(current)
-            pending.extend(edge.target for edge in outgoing[current])
-    warnings = tuple(
-        Diagnostic(
-            box[0], source_positions[index][0] + 1,
-            f"unreachable box: no path from [{'function start' if function_map else 'start'}]",
-            "Connect this box to the execution path, or remove it.", "warning",
+    def reachability_warnings() -> tuple[Diagnostic, ...]:
+        seen: set[int] = set()
+        pending = [starts[0]]
+        while pending:
+            current = pending.pop()
+            if current not in seen:
+                seen.add(current)
+                pending.extend(edge.target for edge in outgoing[current])
+        return tuple(
+            Diagnostic(
+                box[0], source_positions[index][0] + 1,
+                f"unreachable box: no path from [{'function start' if function_map else 'start'}]",
+                "Connect this box to the execution path, or remove it.", "warning",
+            )
+            for index, box in enumerate(boxes)
+            if index not in seen and box[3].kind != "label"
         )
-        for index, box in enumerate(boxes)
-        if index not in seen and box[3].kind != "label"
-    )
+
+    warnings = reachability_warnings()
     for index, (row, left, _, instruction) in enumerate(boxes):
         if instruction.kind == "label":
             if index not in used_labels:
@@ -1915,7 +2880,7 @@ def parse_map(
             ]
             if problems:
                 connection_errors.append(diagnostic((row, left), "; ".join(problems)))
-            maximum = 2 if instruction.kind == "while" else 1
+            maximum = 2 if instruction.kind in ("while", "for", "each") else 1
             if len(incoming[index]) > maximum:
                 connection_errors.append(diagnostic(
                     (row, left),
@@ -1927,6 +2892,7 @@ def parse_map(
         expected_in = 0 if instruction.kind == start_kind else 1
         expected_out = 0 if instruction.kind in (
             "end", "return", "return_call", "return_comparison",
+            "break", "continue",
         ) else 1
         for kind, expected, actual in (
             ("input", expected_in, len(incoming[index])),
@@ -1939,6 +2905,187 @@ def parse_map(
                     f"[{instruction.kind}] requires {expected} {kind} paths; got {actual}",
                     hint,
                 ))
+    if connection_errors:
+        raise CompileError(
+            tuple(sorted(connection_errors, key=lambda item: (item.row, item.offset))),
+            warnings=warnings,
+        )
+    loop_index_set = {
+        index for index, box in enumerate(boxes)
+        if box[3].kind in ("while", "for", "each")
+    }
+    variable_loop_indices = {
+        index for index in loop_index_set
+        if boxes[index][3].kind in ("for", "each")
+    }
+    loop_bodies: dict[int, set[int]] = {}
+    for index in loop_index_set:
+        body: set[int] = set()
+        pending = [
+            edge.target for edge in outgoing[index] if edge.label == "true"
+        ]
+        while pending:
+            current = pending.pop()
+            if current == index or current in body:
+                continue
+            body.add(current)
+            pending.extend(edge.target for edge in outgoing[current])
+        loop_bodies[index] = body
+
+    for control_index, (row, left, _, instruction) in enumerate(boxes):
+        if instruction.kind not in ("break", "continue"):
+            continue
+        owners = [
+            loop for loop, body in loop_bodies.items()
+            if control_index in body
+        ]
+        if not owners:
+            connection_errors.append(diagnostic(
+                (row, left), f"{instruction.kind} is only valid inside a loop",
+            ))
+            continue
+        innermost_owners = [
+            loop for loop in owners
+            if not any(
+                other in loop_bodies[loop]
+                for other in owners if other != loop
+            )
+        ]
+        for loop in innermost_owners:
+            target = loop if instruction.kind == "continue" else next(
+                edge.target for edge in outgoing[loop] if edge.label == "false"
+            )
+            outgoing[control_index].append(Edge(target, instruction.kind))
+    warnings = reachability_warnings()
+
+    def references_variable(candidate: Instruction, name: str) -> bool:
+        expressions = (
+            candidate.value, *candidate.arguments,
+            candidate.for_initial, candidate.for_update,
+            *(
+                expression
+                for comparison_chain in (
+                    candidate.for_initial_comparison_chain,
+                    candidate.for_update_comparison_chain,
+                )
+                if comparison_chain is not None
+                for operand in comparison_chain.operands
+                for expression in (
+                    operand.arguments if operand.function_name else (operand.expression,)
+                )
+            ),
+        )
+        for expression in expressions:
+            unquoted = STRING_TOKEN.sub("", expression)
+            for match in re.finditer(rf"\b{re.escape(name)}\b", unquoted):
+                if unquoted[match.end():].lstrip(" ").startswith("("):
+                    continue
+                return True
+        return False
+
+    for index in variable_loop_indices:
+        row, left, _, instruction = boxes[index]
+        if any(
+            candidate.local and candidate.name == instruction.name
+            for _, _, _, candidate in boxes
+        ):
+            connection_errors.append(diagnostic(
+                (row, left),
+                f"loop variable {instruction.name} conflicts with a local variable",
+            ))
+        body = loop_bodies[index]
+        if instruction.kind == "for" and references_variable(
+            replace(instruction, value="", arguments=(), for_update=""),
+            instruction.name,
+        ):
+            connection_errors.append(diagnostic(
+                (row, left),
+                f"for initialization cannot read its loop variable {instruction.name}",
+            ))
+        for expression in (
+            instruction.value, *instruction.arguments, instruction.for_initial,
+            instruction.for_update,
+            *(
+                expression
+                for comparison_chain in (
+                    instruction.for_initial_comparison_chain,
+                    instruction.for_update_comparison_chain,
+                )
+                if comparison_chain is not None
+                for operand in comparison_chain.operands
+                for expression in (
+                    operand.arguments if operand.function_name else (operand.expression,)
+                )
+            ),
+        ):
+            unquoted = STRING_TOKEN.sub("", expression)
+            if re.search(rf"\b(?:web|🕸) +{re.escape(instruction.name)}\b", unquoted):
+                connection_errors.append(diagnostic(
+                    (row, left),
+                    f"loop variable {instruction.name} cannot be accessed as a shared variable in its header",
+                ))
+                break
+        for nested in body & variable_loop_indices:
+            nested_instruction = boxes[nested][3]
+            if nested_instruction.name == instruction.name:
+                connection_errors.append(diagnostic(
+                    (boxes[nested][0], boxes[nested][1]),
+                    f"nested loops cannot reuse loop variable {instruction.name}",
+                ))
+        for body_index in body:
+            body_instruction = boxes[body_index][3]
+            if (
+                body_instruction.kind in ("assign", "call", "value_builtin", "eat")
+                and body_instruction.name == instruction.name
+                and body_instruction.kind != "for"
+            ):
+                connection_errors.append(diagnostic(
+                    (boxes[body_index][0], boxes[body_index][1]),
+                    f"loop variable {instruction.name} cannot be reassigned in its body",
+                ))
+            for expression in (body_instruction.value, *body_instruction.arguments):
+                unquoted = STRING_TOKEN.sub("", expression)
+                if re.search(rf"\b(?:web|🕸) +{re.escape(instruction.name)}\b", unquoted):
+                    connection_errors.append(diagnostic(
+                        (boxes[body_index][0], boxes[body_index][1]),
+                        f"loop variable {instruction.name} cannot be accessed as a shared variable in its body",
+                    ))
+                    break
+        has_outer_shared = any(
+            candidate.name == instruction.name
+            and candidate.kind in ("assign", "call", "value_builtin", "eat")
+            and candidate_index not in body
+            and candidate_index != index
+            and (
+                not function_map
+                or candidate.shared
+            )
+            for candidate_index, (_, _, _, candidate) in enumerate(boxes)
+        )
+        outside: set[int] = set()
+        pending = [
+            edge.target for edge in outgoing[index] if edge.label == "false"
+        ]
+        while pending:
+            current = pending.pop()
+            if current == index or current in outside:
+                continue
+            outside.add(current)
+            pending.extend(edge.target for edge in outgoing[current])
+        same_name_loop_nodes = {
+            loop for loop in variable_loop_indices
+            if boxes[loop][3].name == instruction.name
+        }
+        exempt_nodes = same_name_loop_nodes | set().union(
+            *(loop_bodies[loop] for loop in same_name_loop_nodes),
+        ) if same_name_loop_nodes else set()
+        if not has_outer_shared:
+            for outside_index in outside - exempt_nodes:
+                if references_variable(boxes[outside_index][3], instruction.name):
+                    connection_errors.append(diagnostic(
+                        (boxes[outside_index][0], boxes[outside_index][1]),
+                        f"loop variable {instruction.name} is out of scope after the loop",
+                    ))
     if connection_errors:
         raise CompileError(
             tuple(sorted(connection_errors, key=lambda item: (item.row, item.offset))),
@@ -1963,7 +3110,7 @@ def parse_map(
                 del trail[cursor]
                 finished.add(cursor)
                 continue
-            if boxes[cursor][3].kind == "while" and edge.label == "true":
+            if boxes[cursor][3].kind in ("while", "for", "each") and edge.label == "true":
                 continue
             target = edge.target
             if target in trail:
@@ -1973,7 +3120,7 @@ def parse_map(
                     row, left, _, _ = boxes[first]
                     cycle_errors.append(diagnostic(
                         (row, left),
-                        "non-caffeine-consuming cycle; graph must be acyclic after removing while true exits",
+                        "non-caffeine-consuming cycle; graph must be acyclic after removing loop true exits",
                     ))
             elif target not in finished:
                 trail[target] = len(path)
@@ -2018,7 +3165,11 @@ def compile_source(
             raise CompileError((Diagnostic(
                 row, declaration.start(1) + 1,
                 f"{declaration.group(1)} declarations are not supported by this CLI",
-                "Modules and user-defined functions are not implemented; use a single execution map.",
+                (
+                    "User-defined functions require --experimental-functions."
+                    if declaration.group(1) == "function"
+                    else "Modules and user-defined functions are not implemented; use a single execution map."
+                ),
             ),))
     if not lines:
         raise CompileError("missing caffeine declaration")
@@ -2102,7 +3253,10 @@ def compile_functions(lines: list[str], caffeine: int, coordinate_mode: str) -> 
                 raise fail(row, "duplicate function parameter")
             for index, expression in enumerate(defaults):
                 try:
-                    operands = value_expression_leaf_operands(expression) if expression else ()
+                    operands = (
+                        default_expression_leaf_operands(expression, row)
+                        if expression else ()
+                    )
                 except CompileError as error:
                     raise CompileError((Diagnostic(
                         *default_positions[index],
@@ -2116,13 +3270,10 @@ def compile_functions(lines: list[str], caffeine: int, coordinate_mode: str) -> 
                         ),))
                 try:
                     if expression:
-                        if any(
-                            value_builtin_call_parts(value) is not None
-                            or value_builtin_call_parts(unwrap_outer_parentheses(value)) is not None
-                            for value in operands
-                        ):
-                            raise CompileError("default expressions cannot contain builtin calls")
-                        validate_function_expression(expression)
+                        if contains_function_call_in_argument(expression, row):
+                            validate_function_argument_expression(expression, row)
+                        else:
+                            validate_function_expression(expression, row)
                 except CompileError as error:
                     raise CompileError((Diagnostic(
                         *default_positions[index],
@@ -2156,7 +3307,10 @@ def compile_functions(lines: list[str], caffeine: int, coordinate_mode: str) -> 
         for index, instruction in enumerate(execution_map.instructions):
             if (
                 instruction.kind in ("return", "return_call", "return_comparison")
-                and bool(instruction.value) != returns
+                and (
+                    bool(instruction.value)
+                    or instruction.function_comparison_chain is not None
+                ) != returns
             ) or (
                 returns and instruction.kind == "end"
             ):
@@ -2169,11 +3323,31 @@ def compile_functions(lines: list[str], caffeine: int, coordinate_mode: str) -> 
         raise CompileError("missing main execution map")
     execution_map = parse_map(main_lines, display_width, experimental_functions=True)
     by_name = {function.name: function for function in functions}
-    for compiled_map, parameters in (
-        (execution_map, ()), *((function.execution_map, function.parameters) for function in functions),
+    for compiled_map, parameters, is_function_map in (
+        (execution_map, (), False),
+        *((function.execution_map, function.parameters, True) for function in functions),
     ):
+        if is_function_map:
+            for index, instruction in enumerate(compiled_map.instructions):
+                if instruction.kind in ("for", "each") and any(
+                    candidate.name == instruction.name
+                    and not candidate.shared
+                    and candidate.kind in (
+                        "assign", "call", "value_builtin", "eat", "index_assign",
+                    )
+                    for candidate in compiled_map.instructions
+                ):
+                    raise CompileError((Diagnostic(
+                        *compiled_map.positions[index],
+                        f"for loop variable {instruction.name} conflicts with a local variable",
+                    ),))
         declared_locals: set[str] = set()
         for index, instruction in enumerate(compiled_map.instructions):
+            if instruction.kind in ("for", "each") and instruction.name in parameters:
+                raise CompileError((Diagnostic(
+                    *compiled_map.positions[index],
+                    f"for loop variable {instruction.name} conflicts with a function parameter",
+                ),))
             if instruction.name in VALUE_BUILTINS | {"true", "false"}:
                 raise CompileError((Diagnostic(
                     *compiled_map.positions[index], f"reserved variable name: {instruction.name}",
@@ -2199,6 +3373,11 @@ def compile_functions(lines: list[str], caffeine: int, coordinate_mode: str) -> 
                 and not instruction.function_call
             ):
                 continue
+            if (
+                instruction.function_comparison_chain is not None
+                and not instruction.function_call
+            ):
+                continue
             function = by_name.get(instruction.value)
             message = ""
             if function is None:
@@ -2217,6 +3396,94 @@ def compile_functions(lines: list[str], caffeine: int, coordinate_mode: str) -> 
                 message = f"function {function.name} does not return a value"
             if message:
                 raise CompileError((Diagnostic(*compiled_map.positions[index], message),))
+    for compiled_map in (execution_map, *(function.execution_map for function in functions)):
+        for index, instruction in enumerate(compiled_map.instructions):
+            line_number, _ = compiled_map.positions[index]
+            nested_arguments = list(instruction.arguments)
+            nested_arguments.extend(instruction.function_comparison_second_arguments)
+            nested_arguments.extend(
+                token for token, target in instruction.logic if target is None
+            )
+            nested_arguments.extend(
+                token for token, target in (
+                    *instruction.for_initial_logic,
+                    *instruction.for_update_logic,
+                ) if target is None
+            )
+            if instruction.function_expression:
+                nested_arguments.append(instruction.value)
+            if instruction.kind == "for":
+                nested_arguments.extend((instruction.for_initial, instruction.for_update))
+                for comparison_chain in (
+                    instruction.for_initial_comparison_chain,
+                    instruction.for_update_comparison_chain,
+                ):
+                    if comparison_chain is not None:
+                        nested_arguments.extend(
+                            f"{operand.function_name}({', '.join(operand.arguments)})"
+                            for operand in comparison_chain.operands
+                            if operand.function_name
+                        )
+                        nested_arguments.extend(
+                            operand.expression
+                            for operand in comparison_chain.operands
+                            if operand.function_expression
+                        )
+            if instruction.function_comparison_chain is not None:
+                nested_arguments.extend(
+                    f"{operand.function_name}({', '.join(operand.arguments)})"
+                    for operand in instruction.function_comparison_chain.operands
+                    if operand.function_name
+                )
+                nested_arguments.extend(
+                    operand.expression
+                    for operand in instruction.function_comparison_chain.operands
+                    if operand.function_expression
+                )
+            while nested_arguments:
+                expression = nested_arguments.pop()
+                for name, arguments, _ in function_calls_in_expression(expression, line_number):
+                    function = by_name.get(name)
+                    message = ""
+                    if function is None:
+                        message = f"undefined function: {name}"
+                    elif not function.required_arguments <= len(arguments) <= len(function.parameters):
+                        expected = str(len(function.parameters))
+                        if function.required_arguments != len(function.parameters):
+                            expected = f"{function.required_arguments} to {len(function.parameters)}"
+                        message = f"function {name} expects {expected} arguments; got {len(arguments)}"
+                    elif not function.returns:
+                        message = f"function {name} does not return a value"
+                    if message:
+                        raise CompileError((Diagnostic(*compiled_map.positions[index], message),))
+    for function in functions:
+        for index, expression in enumerate(function.defaults):
+            line_number = function.default_positions[index][0]
+            for name, arguments, _ in function_calls_in_expression(expression, line_number):
+                nested_function = by_name.get(name)
+                message = ""
+                if nested_function is None:
+                    message = f"undefined function: {name}"
+                elif not (
+                    nested_function.required_arguments
+                    <= len(arguments)
+                    <= len(nested_function.parameters)
+                ):
+                    expected = str(len(nested_function.parameters))
+                    if nested_function.required_arguments != len(nested_function.parameters):
+                        expected = (
+                            f"{nested_function.required_arguments} to "
+                            f"{len(nested_function.parameters)}"
+                        )
+                    message = (
+                        f"function {name} expects {expected} arguments; got {len(arguments)}"
+                    )
+                elif not nested_function.returns:
+                    message = f"function {name} does not return a value"
+                if message:
+                    raise CompileError((Diagnostic(
+                        *function.default_positions[index], message,
+                    ),))
     shared_names = {
         instruction.name for instruction in execution_map.instructions
         if instruction.kind in ("assign", "call", "eat", "value_builtin") and instruction.name
@@ -2232,13 +3499,35 @@ def compile_functions(lines: list[str], caffeine: int, coordinate_mode: str) -> 
             if instruction.arguments:
                 expressions = instruction.arguments
             elif instruction.kind in (
-                "assign", "if", "while", "chirp", "return", "return_comparison",
+                "assign", "if", "while", "for", "each", "chirp", "return", "return_comparison",
             ):
                 expressions = (instruction.value,)
             else:
                 expressions = ()
+            if instruction.kind == "for":
+                expressions += (instruction.for_initial, instruction.for_update)
+                expressions += tuple(
+                    expression
+                    for comparison_chain in (
+                        instruction.for_initial_comparison_chain,
+                        instruction.for_update_comparison_chain,
+                    )
+                    if comparison_chain is not None
+                    for operand in comparison_chain.operands
+                    for expression in (
+                        operand.arguments if operand.function_name else (operand.expression,)
+                    )
+                )
             if instruction.function_comparison_operator:
                 expressions += (instruction.function_comparison_operand,)
+            if instruction.function_comparison_chain is not None:
+                expressions += tuple(
+                    expression
+                    for operand in instruction.function_comparison_chain.operands
+                    for expression in (
+                        operand.arguments if operand.function_name else (operand.expression,)
+                    )
+                )
             for expression in expressions:
                 shared_names.update(SHARED_REFERENCE.findall(STRING_TOKEN.sub("", expression)))
     functions = [
@@ -2326,6 +3615,13 @@ def execute(
     variables: dict[str, RuntimeValue] = {}
     parameters: dict[str, RuntimeValue] = {}
     local_values: dict[str, RuntimeValue] = {}
+    loop_values: dict[tuple[int, int, str], RuntimeValue] = {}
+    for_states: set[tuple[int, int, int]] = set()
+    for_condition_ready: set[tuple[int, int, int]] = set()
+    each_states: dict[
+        tuple[int, int, int], tuple[tuple[RuntimeValue, ...], int],
+    ] = {}
+    active_loops: list[tuple[int, int, int]] = []
     functions = {function.name: function for function in program.functions}
     call_stack: list[tuple[
         ExecutionMap, int, dict[str, RuntimeValue], dict[str, RuntimeValue], str, Instruction,
@@ -2350,6 +3646,10 @@ def execute(
         )
         if value.startswith("web "):
             value = value[3:].lstrip(" ")
+        if not explicitly_shared:
+            loop_key = (len(call_stack), id(execution_map), value)
+            if loop_key in loop_values:
+                return loop_values[loop_key]
         if not explicitly_shared and value in parameters:
             return parameters[value]
         if not explicitly_shared and value in local_names and value in local_values:
@@ -2390,12 +3690,63 @@ def execute(
             return value
         raise RuntimeError_(message, diagnostic=Diagnostic(*execution_map.positions[current], message))
 
+    def loop_scope() -> tuple[int, int]:
+        return len(call_stack), id(execution_map)
+
+    def activate_loop(position: int) -> None:
+        key = (*loop_scope(), position)
+        if key not in active_loops:
+            active_loops.append(key)
+
+    def deactivate_loop(position: int) -> None:
+        key = (*loop_scope(), position)
+        for index in range(len(active_loops) - 1, -1, -1):
+            if active_loops[index] == key:
+                del active_loops[index]
+                return
+
+    def active_loop_position() -> int | None:
+        scope = loop_scope()
+        return next(
+            (position for depth, map_id, position in reversed(active_loops)
+             if (depth, map_id) == scope),
+            None,
+        )
+
+    def clear_loop_state(position: int) -> None:
+        scope = loop_scope()
+        instruction = execution_map.instructions[position]
+        state_key = (*scope, position)
+        if instruction.kind == "for":
+            for_states.discard(state_key)
+            for_condition_ready.discard(state_key)
+            loop_values.pop((*scope, instruction.name), None)
+        elif instruction.kind == "each":
+            each_states.pop(state_key, None)
+            loop_values.pop((*scope, instruction.name), None)
+
+    def clear_execution_scope() -> None:
+        scope = loop_scope()
+        for key in tuple(loop_values):
+            if key[:2] == scope:
+                del loop_values[key]
+        for_states.difference_update({
+            key for key in for_states if key[:2] == scope
+        })
+        for_condition_ready.difference_update({
+            key for key in for_condition_ready if key[:2] == scope
+        })
+        for key in tuple(each_states):
+            if key[:2] == scope:
+                del each_states[key]
+        active_loops[:] = [key for key in active_loops if key[:2] != scope]
+
     def condition_target(kind: str, condition: bool, position: int) -> int:
         nonlocal caffeine
-        if condition and kind == "while":
+        if condition and kind in ("while", "for"):
             if caffeine == 0:
                 row, column = execution_map.positions[position]
-                message = "caffeine exhausted before while body"
+                message = f"caffeine exhausted before {kind} body"
                 raise RuntimeError_(message, diagnostic=Diagnostic(
                     row, column, message,
                     "Remaining caffeine: 0; this condition is true, but its body has not been entered. "
@@ -2403,6 +3754,10 @@ def execute(
                     "within 0..10000 if more iterations are intended. All loops share the same supply.",
                 ))
             caffeine -= 1
+            activate_loop(position)
+        if not condition and kind in ("while", "for"):
+            deactivate_loop(position)
+            clear_loop_state(position)
         label = "true" if condition else "false"
         return next(edge.target for edge in execution_map.outgoing[position] if edge.label == label)
 
@@ -2418,10 +3773,10 @@ def execute(
         ))
 
     def function_value(value: RuntimeValue, message: str) -> RuntimeValue:
-        if isinstance(value, (str, int, bool)):
+        if isinstance(value, (str, int, bool, list)):
             return value
         position = default_position if default_position is not None else execution_map.positions[current]
-        hint = "Function arguments, returns, and defaults support numbers, strings, and booleans."
+        hint = "Function arguments, returns, and defaults support numbers, strings, booleans, and lists."
         if default_position is not None:
             hint += f" This value occurred while evaluating the default of parameter {default_parameter_name} in function {function_name}."
         raise RuntimeError_(message, diagnostic=Diagnostic(*position, message, hint))
@@ -2430,7 +3785,7 @@ def execute(
         left: RuntimeValue, operator: str, right: RuntimeValue, *, context: str,
     ) -> bool:
         if program.experimental_functions and operator in ("==", "!="):
-            equal = type(left) is type(right) and left == right
+            equal = runtime_values_equal(left, right)
             return equal if operator == "==" else not equal
         if program.experimental_functions and isinstance(left, str) and isinstance(right, str):
             order = (left > right) - (left < right)
@@ -2472,6 +3827,26 @@ def execute(
     def expression_operand_value(
         operand: str, shared_name: str = "", initializing_local: str = "",
     ) -> RuntimeValue:
+        if (list_items := list_literal_parts(operand)) is not None:
+            return [
+                expression_value(item, shared_name, initializing_local)
+                for item in list_items
+            ]
+        if sliced := slice_expression_parts(operand):
+            base = expression_value(sliced[0], shared_name, initializing_local)
+            start = (
+                expression_value(sliced[1], shared_name, initializing_local)
+                if sliced[1] is not None else None
+            )
+            end = (
+                expression_value(sliced[2], shared_name, initializing_local)
+                if sliced[2] is not None else None
+            )
+            return slice_value(base, start, end)
+        if indexed := index_expression_parts(operand):
+            base = expression_value(indexed[0], shared_name, initializing_local)
+            index = expression_value(indexed[1], shared_name, initializing_local)
+            return read_indexed_value(base, index)
         builtin = value_builtin_call_parts(operand)
         if program.experimental_functions and builtin is None:
             builtin = value_builtin_call_parts(unwrap_outer_parentheses(operand))
@@ -2575,11 +3950,20 @@ def execute(
             raise CompileError("unsupported or invalid expression")
         return completed
 
-    def logic_value(instruction: Instruction) -> bool:
+    def logic_value(
+        instruction: Instruction,
+        completed_value: RuntimeValue | None = None,
+    ) -> bool | None:
         shared = instruction.name if instruction.shared else ""
         local = instruction.name if instruction.local else ""
-        index = 0
-        result: RuntimeValue = False
+        if completed_value is None:
+            index = 0
+            result: RuntimeValue = False
+        else:
+            if instruction.function_logic_index is None:
+                raise RuntimeError_("compiled logical function had no continuation")
+            index = instruction.function_logic_index + 1
+            result = completed_value
         while index < len(instruction.logic):
             token, target = instruction.logic[index]
             if target is not None:
@@ -2590,15 +3974,77 @@ def execute(
             else:
                 if predicate := logical_predicate_parts(token):
                     name, arguments_text, negated = predicate
+                    if contains_function_call_in_argument(
+                        token, execution_map.positions[current][0],
+                    ):
+                        start_function_call(
+                            "",
+                            (token,),
+                            replace(
+                                instruction,
+                                function_logic_index=index,
+                                function_expression=True,
+                            ),
+                        )
+                        return None
                     result = builtin_value(
                         name, split_builtin_arguments(arguments_text), shared, local,
                     )
                     if negated:
                         result = not boolean_value(result, "logical not requires a boolean value")
                 else:
-                    result = expression_value(token, shared, local)
+                    line_number = execution_map.positions[current][0]
+                    function_call = function_call_expression_parts(token, line_number)
+                    if function_call is not None:
+                        name, arguments, negated = function_call
+                        start_function_call(
+                            name,
+                            arguments,
+                            replace(
+                                instruction,
+                                function_logic_index=index,
+                                function_call=True,
+                                function_negated=negated,
+                            ),
+                        )
+                        return None
+                    function_chain = function_comparison_chain_parts(token, line_number)
+                    if function_chain is not None:
+                        caller = replace(
+                            instruction,
+                            function_logic_index=index,
+                            function_comparison_chain=function_chain,
+                        )
+                        result = evaluate_function_comparison_chain(caller)
+                        if result is None:
+                            return None
+                    else:
+                        result = expression_value(token, shared, local)
             index += 1
-        return boolean_value(result, "condition requires a boolean value")
+        result = boolean_value(result, "condition requires a boolean value")
+        return not result if instruction.logic_negated else result
+
+    def finish_function_logic(caller: Instruction, condition: bool) -> None:
+        nonlocal current, precomputed_return
+        if caller.kind == "return":
+            precomputed_return = condition
+        elif caller.kind == "assign":
+            assign_value(caller, condition)
+            current = execution_map.outgoing[current][0].target
+        elif caller.kind == "for_value":
+            loop_values[(*loop_scope(), caller.name)] = condition
+        elif caller.kind == "chirp":
+            try:
+                print(format_runtime_value(condition), file=output, flush=True)
+            except (OSError, UnicodeError) as error:
+                if __name__ == "__main__" and output is sys.stdout:
+                    sys.stdout = io.StringIO()
+                raise RuntimeError_(
+                    f"output failed; some output may already have been written: {error}"
+                ) from error
+            current = execution_map.outgoing[current][0].target
+        else:
+            current = condition_target(caller.kind, condition, current)
 
     def string_value(value: RuntimeValue, message: str) -> str:
         if isinstance(value, str):
@@ -2608,17 +4054,283 @@ def execute(
             "Use toString in a separate box to convert numbers or booleans explicitly.",
         ))
 
-    def builtin_value(
-        name: str, arguments: tuple[str, ...], shared_name: str = "", initializing_local: str = "",
+    def list_value(value: RuntimeValue, message: str) -> list[RuntimeValue]:
+        if isinstance(value, list):
+            return value
+        raise RuntimeError_(message, diagnostic=Diagnostic(
+            *execution_map.positions[current], message,
+            "Provide a list value, such as the result of split.",
+        ))
+
+    def enter_each_loop(
+        instruction: Instruction, initial_value: RuntimeValue | None = None,
+    ) -> None:
+        nonlocal caffeine, current
+        scope = len(call_stack), id(execution_map)
+        state_key = (*scope, current)
+        value_key = (*scope, instruction.name)
+        if initial_value is not None:
+            snapshot = tuple(list_value(initial_value, "each target must be a list"))
+            index = 0
+        else:
+            state = each_states.get(state_key)
+            if state is None:
+                raise RuntimeError_("compiled each loop has no iteration snapshot")
+            snapshot, previous_index = state
+            index = previous_index + 1
+        if index >= len(snapshot):
+            deactivate_loop(current)
+            clear_loop_state(current)
+            current = next(
+                edge.target for edge in execution_map.outgoing[current]
+                if edge.label == "false"
+            )
+            return
+        if caffeine == 0:
+            row, column = execution_map.positions[current]
+            message = "caffeine exhausted before each body"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                row, column, message,
+                "Remaining caffeine: 0; a next list element exists, but its body has not been entered. "
+                "Review the iteration or increase the initial [☕ = integer] within 0..10000. "
+                "All loops share the same supply.",
+            ))
+        caffeine -= 1
+        activate_loop(current)
+        each_states[state_key] = snapshot, index
+        loop_values[value_key] = snapshot[index]
+        current = next(
+            edge.target for edge in execution_map.outgoing[current]
+            if edge.label == "true"
+        )
+
+    def read_indexed_value(value: RuntimeValue, index: RuntimeValue) -> RuntimeValue:
+        if not isinstance(value, (str, list)):
+            message = "indexing requires a string or list"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                "Index a string or list value.",
+            ))
+        if not isinstance(index, int) or isinstance(index, bool):
+            message = (
+                "string index requires an integer"
+                if isinstance(value, str) else "list index requires an integer"
+            )
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                "Use a numeric integer index.",
+            ))
+        length = len(value)
+        if index < 0 or index >= length:
+            message = "string index out of range" if isinstance(value, str) else "list index out of range"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                f"Indices start at 0 and must be less than the {('string' if isinstance(value, str) else 'list')} length.",
+            ))
+        if isinstance(value, str):
+            return value[index]
+        return value[index]
+
+    def slice_value(
+        value: RuntimeValue, start: RuntimeValue | None, end: RuntimeValue | None,
     ) -> RuntimeValue:
-        arguments = tuple(unwrap_outer_parentheses(argument) for argument in arguments)
-        value = expression_value(arguments[0], shared_name, initializing_local)
+        if isinstance(value, str):
+            length = len(value)
+        elif isinstance(value, list):
+            length = len(value)
+        else:
+            message = "slicing requires a string or list"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                "Slice a string or list value.",
+            ))
+        for endpoint, label in ((start, "start"), (end, "end")):
+            if endpoint is not None and (
+                not isinstance(endpoint, int) or isinstance(endpoint, bool)
+            ):
+                message = f"slice {label} requires an integer"
+                raise RuntimeError_(message, diagnostic=Diagnostic(
+                    *execution_map.positions[current], message,
+                    f"Pass an integer as the slice {label} index.",
+                ))
+            if endpoint is not None and endpoint < 0:
+                message = f"slice {label} must be nonnegative"
+                raise RuntimeError_(message, diagnostic=Diagnostic(
+                    *execution_map.positions[current], message,
+                    "Slice indices are zero-based and must be at least zero.",
+                ))
+        start_index = min(start, length) if start is not None else 0
+        end_index = min(end, length) if end is not None else length
+        if isinstance(value, str):
+            return value[start_index:end_index]
+        return value[start_index:end_index]
+
+    def set_list_index(
+        value: RuntimeValue, index: RuntimeValue, replacement: RuntimeValue,
+    ) -> None:
+        items = list_value(value, "indexed assignment requires a list")
+        if not isinstance(index, int) or isinstance(index, bool):
+            message = "list index requires an integer"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                "Use a numeric integer index.",
+            ))
+        if index < 0 or index >= len(items):
+            message = "list index out of range"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                "List indices start at 0 and must be less than the list length.",
+            ))
+        items[index] = replacement
+
+    def remove_list_index(value: RuntimeValue, index: RuntimeValue) -> RuntimeValue:
+        items = list_value(value, "removeAt requires a list")
+        if not isinstance(index, int) or isinstance(index, bool):
+            message = "list index requires an integer"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                "Use a numeric integer index.",
+            ))
+        if index < 0 or index >= len(items):
+            message = "list index out of range"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                "List indices start at 0 and must be less than the list length.",
+            ))
+        return items.pop(index)
+
+    def pop_list_value(value: RuntimeValue) -> RuntimeValue:
+        items = list_value(value, "pop requires a list")
+        if not items:
+            message = "pop requires a non-empty list"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                "Pass a non-empty list to pop(items).",
+            ))
+        return items.pop()
+
+    def shift_list_value(value: RuntimeValue) -> RuntimeValue:
+        items = list_value(value, "shift requires a list")
+        try:
+            return items.pop(0)
+        except IndexError:
+            message = "shift requires a non-empty list"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                "Pass a non-empty list to shift(items).",
+            ))
+
+    def sort_list(value: RuntimeValue, *, descending: bool = False) -> None:
+        name = "sortDescending" if descending else "sort"
+        items = list_value(value, f"{name} requires a list")
+        if (
+            any(type(item) not in (int, str) for item in items)
+            or len({type(item) for item in items}) > 1
+        ):
+            message = f"{name} requires a list containing only numbers or only strings"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+                "Pass a list containing only numbers or only strings, without mixing types.",
+            ))
+        items.sort(reverse=descending)
+
+    def find_list_index(
+        value: RuntimeValue, target: RuntimeValue, *, name: str = "find",
+        last: bool = False,
+    ) -> int:
+        items = list_value(value, f"{name} requires a list")
+        snapshot = items[:]
+        indexes = range(len(snapshot) - 1, -1, -1) if last else range(len(snapshot))
+        for index in indexes:
+            item = snapshot[index]
+            if runtime_values_equal(item, target):
+                return index
+        return -1
+
+    def remove_list_value(items: list[RuntimeValue], target: RuntimeValue) -> None:
+        for index, item in enumerate(items):
+            if runtime_values_equal(item, target):
+                del items[index]
+                return
+        message = "removeValue could not find a matching value"
+        raise RuntimeError_(message, diagnostic=Diagnostic(
+            *execution_map.positions[current], message,
+            "Pass a value that is present in the list to removeValue(items, value).",
+        ))
+
+    def validate_builtin_argument_value(
+        name: str, index: int, value: RuntimeValue,
+    ) -> None:
+        if name in ("containsText", "startsWith", "endsWith", "findText", "findTextLast"):
+            string_value(value, f"{name} requires two strings")
+        elif name == "replace":
+            if index == 0:
+                string_value(value, "replace requires three strings")
+            elif index == 1:
+                old = string_value(value, "replace requires three strings")
+                if not old:
+                    message = "replace old must not be empty"
+                    raise RuntimeError_(message, diagnostic=Diagnostic(
+                        *execution_map.positions[current], message,
+                        "Provide a nonempty string to replace. An empty replacement string is allowed for deletion.",
+                    ))
+            else:
+                string_value(value, "replace requires three strings")
+        elif name == "substring":
+            if index == 0:
+                string_value(value, "substring requires a string as its first argument")
+            else:
+                label = "start" if index == 1 else "end"
+                number = numeric_value(value, f"substring {label} requires an integer")
+                if number < 0:
+                    message = f"substring {label} must be nonnegative"
+                    raise RuntimeError_(message, diagnostic=Diagnostic(
+                        *execution_map.positions[current], message,
+                        "Start is included and end is excluded. Indices beyond the string length "
+                        "are clamped to its length; negative indices are not supported.",
+                    ))
+        elif name == "normalizeNFC":
+            string_value(value, "normalizeNFC requires a string")
+        elif name == "toUpper":
+            string_value(value, "toUpper requires a string")
+        elif name == "toLower":
+            string_value(value, "toLower requires a string")
+        elif name == "split":
+            string_value(value, "split requires two strings")
+        elif name == "join":
+            if index == 0 and not isinstance(value, list):
+                message = "join requires a list of strings"
+                raise RuntimeError_(message, diagnostic=Diagnostic(
+                    *execution_map.positions[current], message,
+                    "Pass a list returned by split as the first argument.",
+                ))
+            if index == 1:
+                string_value(value, "join separator requires a string")
+        elif name == "copyList":
+            list_value(value, "copyList requires a list")
+        elif name == "pop":
+            list_value(value, "pop requires a list")
+        elif name == "shift":
+            list_value(value, "shift requires a list")
+        elif name == "removeAt":
+            if index == 0:
+                list_value(value, "removeAt requires a list")
+            elif not isinstance(value, int) or isinstance(value, bool):
+                message = "list index requires an integer"
+                raise RuntimeError_(message, diagnostic=Diagnostic(
+                    *execution_map.positions[current], message,
+                    "Use a numeric integer index.",
+                ))
+        elif name in ("find", "findLast", "contains") and index == 0:
+            list_value(value, f"{name} requires a list")
+
+    def builtin_value_from_values(
+        name: str, values: tuple[RuntimeValue, ...],
+    ) -> RuntimeValue:
+        value = values[0]
         if name in ("containsText", "startsWith", "endsWith", "findText", "findTextLast"):
             text = string_value(value, f"{name} requires two strings")
-            part = string_value(
-                expression_value(arguments[1], shared_name, initializing_local),
-                f"{name} requires two strings",
-            )
+            part = string_value(values[1], f"{name} requires two strings")
             if name == "startsWith":
                 return text.startswith(part)
             if name == "endsWith":
@@ -2630,41 +4342,74 @@ def execute(
             return part in text
         if name == "replace":
             text = string_value(value, "replace requires three strings")
-            old = string_value(
-                expression_value(arguments[1], shared_name, initializing_local),
-                "replace requires three strings",
-            )
-            if not old:
-                message = "replace old must not be empty"
-                raise RuntimeError_(message, diagnostic=Diagnostic(
-                    *execution_map.positions[current], message,
-                    "Provide a nonempty string to replace. An empty replacement string is allowed for deletion.",
-                ))
-            replacement = string_value(
-                expression_value(arguments[2], shared_name, initializing_local),
-                "replace requires three strings",
-            )
+            old = string_value(values[1], "replace requires three strings")
+            replacement = string_value(values[2], "replace requires three strings")
             return text.replace(old, replacement)
         if name == "substring":
             text = string_value(value, "substring requires a string as its first argument")
-            indices: list[int] = []
-            for label, argument in zip(("start", "end"), arguments[1:]):
-                index = numeric_value(
-                    expression_value(argument, shared_name, initializing_local),
-                    f"substring {label} requires an integer",
-                )
-                if index < 0:
-                    message = f"substring {label} must be nonnegative"
-                    raise RuntimeError_(message, diagnostic=Diagnostic(
-                        *execution_map.positions[current], message,
-                        "Start is included and end is excluded. Indices beyond the string length "
-                        "are clamped to its length; negative indices are not supported.",
-                    ))
-                indices.append(index)
-            return text[indices[0]:indices[1]]
+            start = numeric_value(values[1], "substring start requires an integer")
+            end = numeric_value(values[2], "substring end requires an integer")
+            return text[start:end]
         if name == "toString":
             return to_string_value(value)
+        if name == "toUpper":
+            return string_value(value, "toUpper requires a string").upper()
+        if name == "toLower":
+            return string_value(value, "toLower requires a string").lower()
+        if name == "normalizeNFC":
+            text = string_value(value, "normalizeNFC requires a string")
+            try:
+                normalizer = importlib.import_module("pyunormalize")
+            except ImportError as error:
+                message = "normalizeNFC requires pyunormalize 18.0.0"
+                raise RuntimeError_(message, diagnostic=Diagnostic(
+                    *execution_map.positions[current], message,
+                    "Install it with: python3 -m pip install pyunormalize==18.0.0",
+                )) from error
+            if getattr(normalizer, "UNICODE_VERSION", None) != "18.0.0":
+                message = "normalizeNFC requires Unicode 18.0.0 normalization data"
+                raise RuntimeError_(message, diagnostic=Diagnostic(
+                    *execution_map.positions[current], message,
+                    "Install pyunormalize==18.0.0 to use normalizeNFC.",
+                ))
+            return normalizer.NFC(text)
+        if name == "split":
+            text = string_value(value, "split requires two strings")
+            separator = string_value(values[1], "split requires two strings")
+            return list(text) if separator == "" else text.split(separator)
+        if name == "join":
+            items = value
+            if not isinstance(items, list):
+                message = "join requires a list of strings"
+                raise RuntimeError_(message, diagnostic=Diagnostic(
+                    *execution_map.positions[current], message,
+                    "Pass a list returned by split as the first argument.",
+                ))
+            separator = string_value(values[1], "join separator requires a string")
+            if not all(isinstance(item, str) for item in items):
+                message = "join requires a list of strings"
+                raise RuntimeError_(message, diagnostic=Diagnostic(
+                    *execution_map.positions[current], message,
+                    "Only string elements can be joined.",
+                ))
+            return separator.join(item for item in items if isinstance(item, str))
+        if name == "copyList":
+            return list(list_value(value, "copyList requires a list"))
+        if name == "pop":
+            return pop_list_value(value)
+        if name == "shift":
+            return shift_list_value(value)
+        if name == "removeAt":
+            return remove_list_index(value, values[1])
+        if name == "contains":
+            return find_list_index(value, values[1], name=name) != -1
+        if name in ("find", "findLast"):
+            return find_list_index(
+                value, values[1], name=name, last=name == "findLast",
+            )
         if name in ("trim", "length"):
+            if name == "length" and isinstance(value, list):
+                return len(value)
             text = string_value(value, f"{name} requires a string")
             return text.strip(TRIM_WHITE_SPACE) if name == "trim" else len(text)
         if name == "toNumber":
@@ -2681,6 +4426,18 @@ def execute(
             return convert_integer(value) is not None
         raise RuntimeError_(f"invalid compiled value builtin: {name}")
 
+    def builtin_value(
+        name: str, arguments: tuple[str, ...], shared_name: str = "", initializing_local: str = "",
+    ) -> RuntimeValue:
+        values: list[RuntimeValue] = []
+        for index, argument in enumerate(arguments):
+            value = expression_value(
+                unwrap_outer_parentheses(argument), shared_name, initializing_local,
+            )
+            validate_builtin_argument_value(name, index, value)
+            values.append(value)
+        return builtin_value_from_values(name, tuple(values))
+
     def assign_value(instruction: Instruction, value: RuntimeValue) -> None:
         if instruction.name in local_names and not instruction.shared:
             local_values[instruction.name] = value
@@ -2693,6 +4450,434 @@ def execute(
     local_names = execution_map.local_names
     current = execution_map.start
     step = 0
+
+    def continue_function_defaults(function: Function, start_index: int) -> None:
+        nonlocal local_names, default_position, default_parameter_name
+        for index in range(start_index, len(function.parameters)):
+            default_position = function.default_positions[index]
+            default_parameter_name = function.parameters[index]
+            expression = function.defaults[index]
+            nested_call = function_call_expression_parts(
+                expression, execution_map.positions[current][0],
+            )
+            if nested_call is not None and not nested_call[2]:
+                default_position = None
+                default_parameter_name = ""
+                start_function_call(
+                    nested_call[0],
+                    nested_call[1],
+                    Instruction(kind="default_call", default_parameter_index=index),
+                )
+                return
+            if contains_function_call_in_argument(
+                expression, function.default_positions[index][0],
+            ):
+                start_function_call(
+                    "",
+                    (expression,),
+                    Instruction(kind="default_expression", default_parameter_index=index),
+                )
+                return
+            parameters[default_parameter_name] = function_value(
+                expression_value(expression),
+                "parameter default requires a number, string, or boolean",
+            )
+        default_position = None
+        default_parameter_name = ""
+        local_names = function.execution_map.local_names
+
+    def invoke_function(
+        name: str, arguments: tuple[RuntimeValue, ...], caller: Instruction,
+    ) -> None:
+        nonlocal execution_map, current, parameters, local_values, function_name
+        nonlocal local_names
+        if len(call_stack) >= MAX_CALL_DEPTH:
+            message = f"function call depth exceeds {MAX_CALL_DEPTH}"
+            raise RuntimeError_(message, diagnostic=Diagnostic(
+                *execution_map.positions[current], message,
+            ))
+        function = functions[name]
+        call_stack.append((
+            execution_map, current, parameters, local_values, function_name, caller,
+        ))
+        parameters = dict(zip(function.parameters, arguments))
+        local_values = {}
+        function_name = function.name
+        execution_map = function.execution_map
+        local_names = frozenset()
+        current = execution_map.start
+        continue_function_defaults(function, len(arguments))
+
+    def start_function_call(
+        name: str,
+        argument_expressions: tuple[str, ...],
+        caller: Instruction,
+        *,
+        argument_index: int = 0,
+        argument_values: tuple[RuntimeValue, ...] = (),
+        argument_frames: tuple[FunctionArgumentFrame, ...] = (),
+        completed_value: RuntimeValue | None = None,
+    ) -> None:
+        nonlocal default_position, default_parameter_name
+        resolved = list(argument_values)
+        frames = list(argument_frames)
+
+        def finish_call() -> None:
+            nonlocal current, default_position, default_parameter_name, precomputed_return
+            if caller.function_expression and not caller.pending_function_calls:
+                if len(resolved) != 1:
+                    raise RuntimeError_("compiled value expression did not produce one value")
+                value = function_value(
+                    resolved[0],
+                    "function return requires a number, string, or boolean"
+                    if caller.kind == "return"
+                    else "function expression requires a number, string, or boolean",
+                )
+                if caller.function_comparison_chain is not None:
+                    condition = evaluate_function_comparison_chain(caller, value)
+                    if condition is None:
+                        return
+                    finish_function_comparison_chain(caller, condition)
+                    return
+                if caller.function_logic_index is not None:
+                    condition = boolean_value(value, "condition requires a boolean value")
+                    logic_caller = replace(
+                        caller,
+                        function_expression=False,
+                        function_call=False,
+                        function_negated=False,
+                    )
+                    logical_result = logic_value(logic_caller, condition)
+                    if logical_result is not None:
+                        finish_function_logic(logic_caller, logical_result)
+                    return
+                if caller.kind in ("if", "while", "for"):
+                    finish_function_logic(
+                        caller, boolean_value(value, "condition requires a boolean value"),
+                    )
+                    return
+                if caller.kind == "for_value":
+                    loop_values[(*loop_scope(), caller.name)] = value
+                    return
+                if caller.kind == "each":
+                    enter_each_loop(caller, value)
+                    return
+                if caller.kind == "assign":
+                    assign_value(caller, value)
+                elif caller.kind == "chirp":
+                    try:
+                        print(format_runtime_value(value), file=output, flush=True)
+                    except (OSError, UnicodeError) as error:
+                        if __name__ == "__main__" and output is sys.stdout:
+                            sys.stdout = io.StringIO()
+                        raise RuntimeError_(
+                            f"output failed; some output may already have been written: {error}"
+                        ) from error
+                elif caller.kind == "return":
+                    precomputed_return = value
+                    return
+                elif caller.kind != "evaluate":
+                    raise RuntimeError_("compiled value expression has an unsupported caller")
+                current = execution_map.outgoing[current][0].target
+                return
+            if caller.kind != "default_expression" or caller.pending_function_calls:
+                invoke_function(name, tuple(resolved), caller)
+                return
+            if caller.default_parameter_index is None or len(resolved) != 1:
+                raise RuntimeError_("compiled default expression did not produce one value")
+            function = functions[function_name]
+            index = caller.default_parameter_index
+            default_position = function.default_positions[index]
+            default_parameter_name = function.parameters[index]
+            parameters[default_parameter_name] = function_value(
+                resolved[0],
+                "parameter default requires a number, string, or boolean",
+            )
+            continue_function_defaults(function, index + 1)
+
+        def add_values(left: RuntimeValue | None, right: RuntimeValue) -> RuntimeValue:
+            if left is None:
+                return right
+            if program.experimental_functions and isinstance(left, str) and isinstance(right, str):
+                return left + right
+            return int(
+                arithmetic.add(
+                    Decimal(numeric_value(left, "addition requires numeric values or two strings")),
+                    Decimal(numeric_value(right, "addition requires numeric values or two strings")),
+                )
+            )
+
+        completed = completed_value
+        suspended = False
+
+        def evaluate_expression(expression: str) -> None:
+            nonlocal completed, suspended
+            terms = function_argument_addition_parts(expression)
+            if terms is not None:
+                frames.append(FunctionArgumentFrame("add", terms))
+                return
+            if (list_items := list_literal_parts(expression)) is not None:
+                frames.append(FunctionArgumentFrame("list", list_items))
+                return
+            if sliced := slice_expression_parts(expression):
+                parts = (sliced[0],) + tuple(
+                    endpoint for endpoint in sliced[1:] if endpoint is not None
+                )
+                frames.append(FunctionArgumentFrame(
+                    "slice", parts,
+                    name=("1" if sliced[1] is not None else "0")
+                    + ("1" if sliced[2] is not None else "0"),
+                ))
+                return
+            predicate = logical_predicate_parts(expression)
+            if predicate is not None and predicate[2]:
+                arguments = tuple(
+                    unwrap_outer_parentheses(argument)
+                    for argument in split_builtin_arguments(predicate[1])
+                )
+                frames.append(FunctionArgumentFrame(
+                    "builtin", arguments, name=predicate[0], negated=True,
+                ))
+                return
+            builtin = value_builtin_call_parts(unwrap_outer_parentheses(expression))
+            if builtin is not None:
+                arguments = tuple(
+                    unwrap_outer_parentheses(argument)
+                    for argument in split_builtin_arguments(builtin[1])
+                )
+                frames.append(FunctionArgumentFrame(
+                    "builtin", arguments, name=builtin[0],
+                ))
+                return
+            nested_call = function_call_expression_parts(
+                expression, execution_map.positions[current][0],
+            )
+            if nested_call is not None:
+                nested_name, nested_arguments, negated = nested_call
+                if negated:
+                    raise RuntimeError_("compiled function argument was unexpectedly negated")
+                continuation = FunctionCallContinuation(
+                    name, argument_expressions, argument_index, tuple(resolved), tuple(frames),
+                )
+                pending = replace(
+                    caller,
+                    pending_function_calls=caller.pending_function_calls + (continuation,),
+                )
+                if caller.kind == "default_expression":
+                    default_position = None
+                    default_parameter_name = ""
+                start_function_call(nested_name, nested_arguments, pending)
+                suspended = True
+                return
+            completed = expression_operand_value(
+                expression, caller.name if caller.shared else "",
+                caller.name if caller.local else "",
+            )
+
+        def finish_frame(frame: FunctionArgumentFrame) -> RuntimeValue:
+            if frame.kind == "add":
+                if frame.value is None:
+                    raise RuntimeError_("compiled function argument addition was empty")
+                return frame.value
+            if frame.kind == "list":
+                return list(frame.values)
+            if frame.kind == "slice":
+                value = frame.values[0]
+                value_index = 1
+                start = None
+                end = None
+                if frame.name[0] == "1":
+                    start = frame.values[value_index]
+                    value_index += 1
+                if frame.name[1] == "1":
+                    end = frame.values[value_index]
+                return slice_value(value, start, end)
+            value = builtin_value_from_values(frame.name, frame.values)
+            if frame.negated:
+                return not boolean_value(value, "logical not requires a boolean value")
+            return value
+
+        while True:
+            if completed is not None:
+                if frames:
+                    frame = frames[-1]
+                    if frame.kind == "add":
+                        frame = replace(frame, value=add_values(frame.value, completed))
+                    elif frame.kind == "list":
+                        frame = replace(frame, values=frame.values + (completed,))
+                    elif frame.kind == "slice":
+                        frame = replace(frame, values=frame.values + (completed,))
+                    else:
+                        validate_builtin_argument_value(
+                            frame.name, frame.index - 1, completed,
+                        )
+                        frame = replace(frame, values=frame.values + (completed,))
+                    if frame.index == len(frame.expressions):
+                        frames.pop()
+                        completed = finish_frame(frame)
+                    else:
+                        frames[-1] = frame
+                        completed = None
+                else:
+                    resolved.append(function_value(
+                        completed,
+                        "parameter default requires a number, string, or boolean"
+                        if caller.kind == "default_expression" and not caller.pending_function_calls
+                        else "function return requires a number, string, or boolean"
+                        if caller.function_expression and caller.kind == "return"
+                        else "function argument requires a number, string, or boolean",
+                    ))
+                    argument_index += 1
+                    if argument_index == len(argument_expressions):
+                        finish_call()
+                        return
+                    evaluate_expression(argument_expressions[argument_index])
+                    if suspended:
+                        return
+                    completed = None
+                continue
+            if not frames:
+                if argument_index == len(argument_expressions):
+                    finish_call()
+                    return
+                evaluate_expression(argument_expressions[argument_index])
+                if suspended:
+                    return
+                continue
+            frame = frames[-1]
+            if frame.index == len(frame.expressions):
+                frames.pop()
+                completed = finish_frame(frame)
+                continue
+            expression = frame.expressions[frame.index]
+            frames[-1] = replace(frame, index=frame.index + 1)
+            evaluate_expression(expression)
+            if suspended:
+                return
+
+    def resume_function_call(caller: Instruction, returned: RuntimeValue | None) -> None:
+        if returned is None:
+            raise RuntimeError_("compiled nested function argument did not return a value")
+        if caller.kind == "default_expression":
+            if caller.default_parameter_index is None:
+                raise RuntimeError_("compiled default expression has no parameter index")
+            function = functions[function_name]
+            index = caller.default_parameter_index
+            default_position = function.default_positions[index]
+            default_parameter_name = function.parameters[index]
+        continuation = caller.pending_function_calls[-1]
+        clean_caller = replace(
+            caller,
+            pending_function_calls=caller.pending_function_calls[:-1],
+        )
+        start_function_call(
+            continuation.name,
+            continuation.arguments,
+            clean_caller,
+            argument_index=continuation.argument_index,
+            argument_values=continuation.argument_values,
+            argument_frames=continuation.argument_frames,
+            completed_value=returned,
+        )
+
+    def evaluate_function_comparison_chain(
+        caller: Instruction, completed_value: RuntimeValue | None = None,
+    ) -> bool | None:
+        chain = caller.function_comparison_chain
+        if chain is None:
+            raise RuntimeError_("compiled function comparison chain is missing")
+        index = caller.function_comparison_chain_index
+        previous = caller.function_comparison_chain_previous
+        context = (
+            "condition"
+            if caller.kind in ("if", "while", "for", "for_value")
+            else "comparison"
+        )
+        shared_name = caller.name if caller.shared else ""
+        initializing_local = caller.name if caller.local else ""
+
+        def consume(value: RuntimeValue) -> bool | None:
+            nonlocal index, previous
+            if previous is not None and not compare_values(
+                previous, chain.operators[index - 1], value, context=context,
+            ):
+                return chain.negated
+            previous = value
+            index += 1
+            return None
+
+        if completed_value is not None:
+            result = consume(completed_value)
+            if result is not None:
+                return result
+        while index < len(chain.operands):
+            operand = chain.operands[index]
+            if operand.function_name:
+                start_function_call(
+                    operand.function_name,
+                    operand.arguments,
+                    replace(
+                        caller,
+                        function_comparison_chain_index=index,
+                        function_comparison_chain_previous=previous,
+                    ),
+                )
+                return None
+            if operand.function_expression:
+                start_function_call(
+                    "",
+                    (operand.expression,),
+                    replace(
+                        caller,
+                        function_comparison_chain_index=index,
+                        function_comparison_chain_previous=previous,
+                        function_expression=True,
+                    ),
+                )
+                return None
+            value = expression_value(operand.expression, shared_name, initializing_local)
+            result = consume(value)
+            if result is not None:
+                return result
+        return not chain.negated
+
+    def finish_function_comparison_chain(caller: Instruction, condition: bool) -> None:
+        nonlocal current, precomputed_return
+        if caller.function_logic_index is not None:
+            logic_caller = replace(
+                caller,
+                function_call=False,
+                function_expression=False,
+                function_negated=False,
+                function_comparison_chain=None,
+                function_comparison_chain_index=0,
+                function_comparison_chain_previous=None,
+            )
+            logical_result = logic_value(logic_caller, condition)
+            if logical_result is None:
+                return
+            finish_function_logic(logic_caller, logical_result)
+        elif caller.kind == "return_comparison":
+            precomputed_return = condition
+        elif caller.kind == "assign":
+            assign_value(caller, condition)
+            current = execution_map.outgoing[current][0].target
+        elif caller.kind == "for_value":
+            loop_values[(*loop_scope(), caller.name)] = condition
+        elif caller.kind == "call_chirp":
+            try:
+                print(format_runtime_value(condition), file=output, flush=True)
+            except (OSError, UnicodeError) as error:
+                if __name__ == "__main__" and output is sys.stdout:
+                    sys.stdout = io.StringIO()
+                raise RuntimeError_(
+                    f"output failed; some output may already have been written: {error}"
+                ) from error
+            current = execution_map.outgoing[current][0].target
+        else:
+            current = condition_target(caller.kind, condition, current)
+
+    precomputed_return: RuntimeValue | None = None
     safe_display_notice_pending = observation is not None and any(
         _escape_external_content(line)[1] for line in program.source_lines
     )
@@ -2702,7 +4887,8 @@ def execute(
     while True:
         instruction = execution_map.instructions[current]
         edges = execution_map.outgoing[current]
-        if observation is not None:
+        completing_precomputed_return = precomputed_return is not None
+        if observation is not None and not completing_precomputed_return:
             step += 1
             show_spidercam(
                 program,
@@ -2710,7 +4896,12 @@ def execute(
                 step,
                 caffeine,
                 {name: value for name, value in variables.items() if name not in local_names}
-                | parameters | local_values,
+                | parameters | local_values
+                | {
+                    name: value
+                    for (depth, map_id, name), value in loop_values.items()
+                    if depth == len(call_stack) and map_id == id(execution_map)
+                },
                 observation,
                 safe_display_notice=safe_display_notice_pending,
                 display_mode_notice=display_mode_notice_pending,
@@ -2721,19 +4912,182 @@ def execute(
             display_mode_notice_pending = False
         if instruction.kind == "end" and not call_stack:
             return caffeine
-        if step_input is not None and observation is not None and instruction.kind != "end":
+        if (
+            step_input is not None and observation is not None
+            and instruction.kind != "end" and not completing_precomputed_return
+        ):
             wait_for_spidercam(step_input, observation)
-        if instruction.kind in ("return", "end"):
-            returned = function_value(
-                expression_value(instruction.value), "function return requires a number, string, or boolean",
-            ) if instruction.value else None
+        if instruction.kind == "each":
+            state_key = (len(call_stack), id(execution_map), current)
+            if state_key in each_states:
+                enter_each_loop(instruction)
+                continue
+        if instruction.kind == "for":
+            scope = len(call_stack), id(execution_map)
+            state_key = (*scope, current)
+            value_key = (*scope, instruction.name)
+            if state_key in for_condition_ready:
+                for_condition_ready.remove(state_key)
+            else:
+                is_update = state_key in for_states
+                expression = (
+                    instruction.for_update
+                    if is_update else instruction.for_initial
+                )
+                logic = (
+                    instruction.for_update_logic
+                    if is_update else instruction.for_initial_logic
+                )
+                comparison_chain = (
+                    instruction.for_update_comparison_chain
+                    if is_update else instruction.for_initial_comparison_chain
+                )
+                logic_negated = (
+                    instruction.for_update_logic_negated
+                    if is_update else instruction.for_initial_logic_negated
+                )
+                if comparison_chain is not None:
+                    for_states.add(state_key)
+                    for_condition_ready.add(state_key)
+                    comparison_value = evaluate_function_comparison_chain(Instruction(
+                        "for_value",
+                        expression,
+                        name=instruction.name,
+                        function_comparison_chain=comparison_chain,
+                    ))
+                    if comparison_value is None:
+                        continue
+                    for_condition_ready.remove(state_key)
+                    loop_values[value_key] = comparison_value
+                elif logic:
+                    for_states.add(state_key)
+                    for_condition_ready.add(state_key)
+                    logical_value = logic_value(Instruction(
+                        "for_value",
+                        expression,
+                        name=instruction.name,
+                        logic=logic,
+                        logic_negated=logic_negated,
+                    ))
+                    if logical_value is None:
+                        continue
+                    for_condition_ready.remove(state_key)
+                    loop_values[value_key] = logical_value
+                elif contains_function_call_in_argument(
+                    expression, execution_map.positions[current][0],
+                ):
+                    for_states.add(state_key)
+                    for_condition_ready.add(state_key)
+                    start_function_call(
+                        "",
+                        (expression,),
+                        Instruction(
+                            "for_value",
+                            expression,
+                            name=instruction.name,
+                            function_expression=True,
+                        ),
+                    )
+                    continue
+                else:
+                    loop_values[value_key] = expression_value(expression)
+                for_states.add(state_key)
+        if instruction.function_expression and precomputed_return is None:
+            start_function_call("", (instruction.value,), instruction)
+            continue
+        if instruction.kind in ("break", "continue"):
+            loop_position = active_loop_position()
+            if loop_position is None:
+                raise RuntimeError_(
+                    f"compiled {instruction.kind} has no active loop in this execution scope",
+                )
+            if instruction.kind == "continue":
+                current = loop_position
+            else:
+                deactivate_loop(loop_position)
+                clear_loop_state(loop_position)
+                current = next(
+                    edge.target for edge in execution_map.outgoing[loop_position]
+                    if edge.label == "false"
+                )
+            continue
+        if instruction.kind == "return" and instruction.logic and precomputed_return is None:
+            logical_result = logic_value(instruction)
+            if logical_result is None:
+                continue
+            precomputed_return = logical_result
+            continue
+        if instruction.kind in ("return", "end") or precomputed_return is not None:
+            returned = precomputed_return
+            precomputed_return = None
+            if returned is None:
+                returned = function_value(
+                    expression_value(instruction.value),
+                    "function return requires a number, string, or boolean",
+                ) if instruction.value else None
+            clear_execution_scope()
             execution_map, current, parameters, local_values, function_name, caller = call_stack.pop()
             local_names = execution_map.local_names
+            if caller.pending_function_calls:
+                resume_function_call(caller, returned)
+                continue
+            if caller.kind == "default_call":
+                if returned is None or caller.default_parameter_index is None:
+                    raise RuntimeError_("compiled default function call did not return a value")
+                function = functions[function_name]
+                index = caller.default_parameter_index
+                default_position = function.default_positions[index]
+                default_parameter_name = function.parameters[index]
+                parameters[default_parameter_name] = function_value(
+                    returned,
+                    "parameter default requires a number, string, or boolean",
+                )
+                continue_function_defaults(function, index + 1)
+                continue
+            if caller.function_comparison_chain is not None:
+                if returned is None:
+                    raise RuntimeError_("compiled function comparison did not return a value")
+                condition = evaluate_function_comparison_chain(caller, returned)
+                if condition is None:
+                    continue
+                finish_function_comparison_chain(caller, condition)
+                continue
+            if (
+                caller.function_comparison_second_name
+                and not caller.function_comparison_second_call
+            ):
+                if returned is None:
+                    raise RuntimeError_("compiled function comparison did not return a value")
+                second_caller = replace(
+                    caller,
+                    function_comparison_value=returned,
+                    function_comparison_second_call=True,
+                )
+                start_function_call(
+                    caller.function_comparison_second_name,
+                    caller.function_comparison_second_arguments,
+                    second_caller,
+                )
+                continue
+            if caller.function_logic_index is not None:
+                if returned is None:
+                    raise RuntimeError_("compiled logical function did not return a value")
+                value = boolean_value(returned, "condition requires a boolean value")
+                if caller.function_negated:
+                    value = not value
+                logical_result = logic_value(caller, value)
+                if logical_result is not None:
+                    finish_function_logic(caller, logical_result)
+                continue
             while caller.kind in ("return_call", "return_comparison"):
                 if returned is None:
                     raise RuntimeError_("compiled return call did not return a value")
                 if caller.function_comparison_operator:
-                    if caller.function_comparison_on_left:
+                    if caller.function_comparison_second_call:
+                        if caller.function_comparison_value is None:
+                            raise RuntimeError_("compiled return comparison was not prepared")
+                        left, right = caller.function_comparison_value, returned
+                    elif caller.function_comparison_on_left:
                         left = returned
                         right = expression_value(caller.function_comparison_operand)
                     else:
@@ -2751,6 +5105,7 @@ def execute(
                     )
                 if not call_stack:
                     raise RuntimeError_("compiled return call has no caller")
+                clear_execution_scope()
                 execution_map, current, parameters, local_values, function_name, caller = (
                     call_stack.pop()
                 )
@@ -2758,7 +5113,11 @@ def execute(
             if caller.function_comparison_operator:
                 if returned is None:
                     raise RuntimeError_("compiled function did not return a value")
-                if caller.function_comparison_on_left:
+                if caller.function_comparison_second_call:
+                    if caller.function_comparison_value is None:
+                        raise RuntimeError_("compiled function comparison was not prepared")
+                    left, right = caller.function_comparison_value, returned
+                elif caller.function_comparison_on_left:
                     left, right = returned, expression_value(caller.function_comparison_operand)
                 else:
                     if caller.function_comparison_value is None:
@@ -2784,6 +5143,14 @@ def execute(
                 else:
                     current = condition_target(caller.kind, condition, current)
                     continue
+            elif caller.function_call and caller.kind in ("if", "while", "for"):
+                if returned is None:
+                    raise RuntimeError_("compiled condition function did not return a value")
+                condition = boolean_value(returned, "condition requires a boolean value")
+                if caller.function_negated:
+                    condition = not condition
+                current = condition_target(caller.kind, condition, current)
+                continue
             elif caller.name:
                 if returned is None:
                     raise RuntimeError_("compiled function did not return a value")
@@ -2817,14 +5184,32 @@ def execute(
                 continue
             current = execution_map.outgoing[current][0].target
             continue
+        if instruction.function_comparison_chain is not None:
+            condition = evaluate_function_comparison_chain(instruction)
+            if condition is None:
+                continue
+            if instruction.kind == "return_comparison":
+                precomputed_return = condition
+                continue
+            if instruction.kind == "assign":
+                assign_value(instruction, condition)
+                current = execution_map.outgoing[current][0].target
+            elif instruction.kind == "call_chirp":
+                try:
+                    print(format_runtime_value(condition), file=output, flush=True)
+                except (OSError, UnicodeError) as error:
+                    if __name__ == "__main__" and output is sys.stdout:
+                        sys.stdout = io.StringIO()
+                    raise RuntimeError_(
+                        f"output failed; some output may already have been written: {error}"
+                    ) from error
+                current = execution_map.outgoing[current][0].target
+            else:
+                current = condition_target(instruction.kind, condition, current)
+            continue
         if instruction.kind in (
             "call", "call_chirp", "return_call", "return_comparison",
         ) or instruction.function_call:
-            if len(call_stack) >= MAX_CALL_DEPTH:
-                message = f"function call depth exceeds {MAX_CALL_DEPTH}"
-                raise RuntimeError_(message, diagnostic=Diagnostic(
-                    *execution_map.positions[current], message,
-                ))
             caller = instruction
             if (
                 instruction.function_comparison_operator
@@ -2836,37 +5221,17 @@ def execute(
                         instruction.function_comparison_operand,
                     ),
                 )
-            arguments = [
-                function_value(expression_value(
-                    argument, instruction.name if instruction.shared else "",
-                    instruction.name if instruction.local else "",
-                ), "function argument requires a number, string, or boolean")
-                for argument in instruction.arguments
-            ]
-            function = functions[instruction.value]
-            call_stack.append((execution_map, current, parameters, local_values, function_name, caller))
-            parameters = dict(zip(function.parameters, arguments))
-            local_values = {}
-            function_name = function.name
-            execution_map = function.execution_map
-            local_names = frozenset()
-            current = execution_map.start
-            for index in range(len(arguments), len(function.parameters)):
-                default_position = function.default_positions[index]
-                default_parameter_name = function.parameters[index]
-                parameters[default_parameter_name] = function_value(
-                    expression_value(function.defaults[index]),
-                    "parameter default requires a number, string, or boolean",
-                )
-            default_position = None
-            default_parameter_name = ""
-            local_names = execution_map.local_names
+            start_function_call(instruction.value, instruction.arguments, caller)
             continue
         if instruction.kind == "assign":
-            assign_value(instruction, logic_value(instruction) if instruction.logic else expression_value(
-                instruction.value, instruction.name if instruction.shared else "",
+            value = logic_value(instruction) if instruction.logic else expression_value(
+                instruction.value,
+                instruction.name if instruction.shared else "",
                 instruction.name if instruction.local else "",
-            ))
+            )
+            if value is None:
+                continue
+            assign_value(instruction, value)
         elif instruction.kind == "value_builtin":
             result = builtin_value(
                 instruction.value, instruction.arguments, instruction.name if instruction.shared else "",
@@ -2874,6 +5239,72 @@ def execute(
             )
             if instruction.name:
                 assign_value(instruction, result)
+        elif instruction.kind == "push":
+            items = list_value(
+                expression_value(instruction.arguments[0]),
+                "push requires a list as its first argument",
+            )
+            pushed_value = expression_value(instruction.arguments[1])
+            items.append(pushed_value)
+        elif instruction.kind == "unshift":
+            items = list_value(
+                expression_value(instruction.arguments[0]),
+                "unshift requires a list as its first argument",
+            )
+            pushed_value = expression_value(instruction.arguments[1])
+            items.insert(0, pushed_value)
+        elif instruction.kind == "removeValue":
+            items = list_value(
+                expression_value(instruction.arguments[0]),
+                "removeValue requires a list as its first argument",
+            )
+            target = expression_value(instruction.arguments[1])
+            remove_list_value(items, target)
+        elif instruction.kind == "reverse":
+            items = list_value(
+                expression_value(instruction.arguments[0]),
+                "reverse requires a list",
+            )
+            items.reverse()
+        elif instruction.kind == "clear":
+            items = list_value(
+                expression_value(instruction.arguments[0]),
+                "clear requires a list",
+            )
+            items.clear()
+        elif instruction.kind == "insert":
+            items = list_value(
+                expression_value(instruction.arguments[0]),
+                "insert requires a list as its first argument",
+            )
+            index = expression_value(instruction.arguments[1])
+            if not isinstance(index, int) or isinstance(index, bool):
+                message = "list index requires an integer"
+                raise RuntimeError_(message, diagnostic=Diagnostic(
+                    *execution_map.positions[current], message,
+                    "Use a numeric integer index.",
+                ))
+            if index < 0 or index > len(items):
+                message = "list index out of range"
+                raise RuntimeError_(message, diagnostic=Diagnostic(
+                    *execution_map.positions[current], message,
+                    "Insertion indices start at 0 and may equal the list length.",
+                ))
+            inserted_value = expression_value(instruction.arguments[2])
+            items.insert(index, inserted_value)
+        elif instruction.kind in ("sort", "sortDescending"):
+            sort_list(
+                expression_value(instruction.arguments[0]),
+                descending=instruction.kind == "sortDescending",
+            )
+        elif instruction.kind == "index_assign":
+            indexed = index_expression_parts(instruction.name)
+            if indexed is None:
+                raise RuntimeError_("invalid compiled indexed assignment")
+            base = expression_value(indexed[0])
+            index = expression_value(indexed[1])
+            replacement = expression_value(instruction.value)
+            set_list_index(base, index, replacement)
         elif instruction.kind == "eat":
             hint = "No input value was assigned."
             if input_stream is None:
@@ -2894,9 +5325,11 @@ def execute(
                 label = "input"
             current = next(edge.target for edge in edges if edge.label == label)
             continue
-        elif instruction.kind in ("while", "if"):
+        elif instruction.kind in ("while", "if", "for"):
             if instruction.logic:
                 condition = logic_value(instruction)
+                if condition is None:
+                    continue
             elif instruction.value in ("true", "false"):
                 condition = instruction.value == "true"
             elif instruction.arguments:
@@ -2926,6 +5359,8 @@ def execute(
             try:
                 if instruction.kind == "chirp":
                     value = logic_value(instruction) if instruction.logic else expression_value(instruction.value)
+                    if value is None:
+                        continue
                 else:
                     value = instruction.value
                 print(format_runtime_value(value), file=output, flush=True)

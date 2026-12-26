@@ -1,0 +1,15 @@
+{
+  "id": "coordinate-display-mixed-literal-and-escaped-non-rgi-zwj-output-check",
+  "command": ["check"],
+  "source": "../display-coordinate-fixtures/mixed-literal-and-escaped-non-rgi-zwj-output.dso",
+  "args": ["--coordinate-mode", "display"],
+  "stdin": null,
+  "requires_unicode_data": true,
+  "expected": {
+    "exit_code": 0,
+    "stdout": null,
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+[☕ = 0]
+function echo(value) returns
+[function start]→[return value]
+function default_flag(value = true) returns
+[function start]→[return value]
+
+[start]→[answer = echo(false)]→[chirp(answer)]→[chirp(default_flag())]→[answer = default_flag(false)]→[chirp(answer)]→[end]

@@ -1,0 +1,3 @@
+[☕ = 0]
+[start]→[chirp("A\n")]→[chirp("🕷‍🕷")]→[end]
+[start]→[chirp("A\u{000A}")]→[chirp("͸")]→[end]

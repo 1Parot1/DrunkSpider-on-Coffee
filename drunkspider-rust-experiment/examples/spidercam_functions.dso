@@ -1,0 +1,11 @@
+[☕ = 0]
+function inner(value = 7) returns
+[function start]→[chirp("inside")]→[return value]
+
+function relay(value) returns
+[function start]→[return value]
+
+function outer() returns
+[function start]→[value = inner()]→[return relay(value)]
+
+[start]→[result = outer()]→[chirp(result)]→[end]

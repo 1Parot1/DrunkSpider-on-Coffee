@@ -1,0 +1,12 @@
+[☕ = 0]
+
+function next_value(n) returns
+[function start]→[local temp = n + 1]→[return temp]
+
+function shadow_shared() returns
+[function start]→[local temp = temp + 2]→[web temp = temp + 1]→[return temp]
+
+function local_condition() returns
+[function start]→[local positive = temp > 0]→[return positive]
+
+[start]→[web temp = 100]→[local answer = next_value(1)]→[chirp(answer)]→[answer = next_value(10)]→[chirp(answer)]→[answer = shadow_shared()]→[chirp(answer)]→[answer = local_condition()]→[chirp(answer)]→[chirp(web temp)]→[end]
