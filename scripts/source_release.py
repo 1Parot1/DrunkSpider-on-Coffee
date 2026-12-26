@@ -35,6 +35,7 @@ ROOT_FILES = {
 INCLUDED_PREFIXES = (
     "compat-tests/",
     "drunkspider-prototype/examples/",
+    "drunkspider-rust-experiment/examples/",
     "drunkspider-rust-experiment/src/",
     "drunkspider-rust-experiment/tests/",
     "scripts/",

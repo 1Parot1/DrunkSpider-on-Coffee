@@ -34,6 +34,7 @@ class SourceArchiveUnicodeDataTests(unittest.TestCase):
                 "compat-tests/run.py",
                 "compat-tests/materials/hello.dso",
                 "drunkspider-prototype/examples/display-spider.dso",
+                "drunkspider-rust-experiment/examples/for_loop.dso",
             }
             | {
                 f"unicode-data/18.0.0/{filename}"
@@ -68,6 +69,7 @@ class SourceArchiveUnicodeDataTests(unittest.TestCase):
                     "drunkspider-v0.3.0-source/scripts/verify_offline.py",
                     "drunkspider-v0.3.0-source/drunkspider-prototype/examples/display-spider.dso",
                     "drunkspider-v0.3.0-source/drunkspider-prototype/requirements-experimental-functions.txt",
+                    "drunkspider-v0.3.0-source/drunkspider-rust-experiment/examples/for_loop.dso",
                     "drunkspider-v0.3.0-source/drunkspider-v0.3.0-verification.txt",
                 }
             )
