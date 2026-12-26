@@ -91,6 +91,14 @@ class VerificationEnvironmentTests(unittest.TestCase):
             self.assertIn(key, info)
             self.assertTrue(info[key])
 
+    def test_environment_info_redacts_custom_unicode_data_path(self) -> None:
+        from scripts.release_bundle import verification_environment_info
+        private_path = "/private/host/unicode-data"
+        with patch.dict("os.environ", {"DRUNKSPIDER_UNICODE_DATA": private_path}):
+            info = verification_environment_info("python3", "x86_64-unknown-linux-gnu")
+        self.assertEqual(info["unicode-data"], "custom path configured (redacted)")
+        self.assertNotIn(private_path, repr(info))
+
 
 class BinaryDisplaySampleTests(unittest.TestCase):
     @unittest.skipUnless(RUST_BINARY.is_file(), "Rust debug binary not built")

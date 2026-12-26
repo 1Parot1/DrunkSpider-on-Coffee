@@ -386,17 +386,20 @@ def source_verification_environment(python: str) -> dict[str, str]:
         except OSError:
             return "not found"
 
-    unicode_data = os.environ.get("DRUNKSPIDER_UNICODE_DATA")
-    if not unicode_data:
-        unicode_data = str(ROOT / UNICODE_DATA_DIRECTORY)
     return {
         "platform": platform.platform(),
         "python": python_label,
         "rustc": tool_version("rustc"),
         "cargo": tool_version("cargo"),
         "architecture": platform.machine(),
-        "unicode-data": (str(Path(unicode_data).resolve()) if unicode_data else "not set"),
+        "unicode-data": unicode_data_environment_label(),
     }
+
+
+def unicode_data_environment_label() -> str:
+    if os.environ.get("DRUNKSPIDER_UNICODE_DATA"):
+        return "custom path configured (redacted)"
+    return f"bundled {UNICODE_DATA_DIRECTORY.as_posix()}"
 
 
 def verify_source_versions(root: Path, python: str, rust_binary: Path | None, expected_version: str | None = None) -> None:

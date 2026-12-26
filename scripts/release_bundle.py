@@ -346,9 +346,6 @@ def verification_environment_info(python: str, target: str) -> dict[str, str]:
 
     rust_label = tool_version("rustc")
     cargo_label = tool_version("cargo")
-    unicode_data = os.environ.get("DRUNKSPIDER_UNICODE_DATA")
-    if not unicode_data:
-        unicode_data = str(ROOT / UNICODE_DATA_DIRECTORY)
     return {
         "platform": platform.platform(),
         "python": python_label,
@@ -356,7 +353,7 @@ def verification_environment_info(python: str, target: str) -> dict[str, str]:
         "cargo": cargo_label,
         "target": target,
         "architecture": platform.machine(),
-        "unicode-data": (str(Path(unicode_data).resolve()) if unicode_data else "not set"),
+        "unicode-data": source_release.unicode_data_environment_label(),
     }
 
 

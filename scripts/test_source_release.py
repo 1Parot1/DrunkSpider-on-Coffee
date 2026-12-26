@@ -119,6 +119,13 @@ class SourceVerificationEnvironmentTests(unittest.TestCase):
             self.assertIn(key, info)
             self.assertTrue(info[key])
 
+    def test_environment_info_redacts_custom_unicode_data_path(self) -> None:
+        private_path = "/private/host/unicode-data"
+        with patch.dict("os.environ", {"DRUNKSPIDER_UNICODE_DATA": private_path}):
+            info = source_verification_environment("python3")
+        self.assertEqual(info["unicode-data"], "custom path configured (redacted)")
+        self.assertNotIn(private_path, repr(info))
+
 
 class VerifySourceVersionTests(unittest.TestCase):
     def test_python_and_rust_version_match(self) -> None:
