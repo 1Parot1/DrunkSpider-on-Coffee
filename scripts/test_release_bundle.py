@@ -107,6 +107,33 @@ class VerificationReportTests(unittest.TestCase):
             self.assertIn("unicode-display-sample: passed (check/run; 8 required files)", text)
             self.assertIn("network-namespace-probe-timeout-status: failure test passed", text)
 
+    def test_report_redacts_unicode_data_paths(self) -> None:
+        from scripts.release_bundle import ROOT, write_verification_report
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_root = root / UNICODE_DATA_DIRECTORY
+            data_root.mkdir(parents=True)
+            for filename in UNICODE_DATA_FILES:
+                (data_root / filename).write_text("", encoding="utf-8")
+
+            with patch("scripts.release_bundle.ROOT", root), patch.dict(
+                "os.environ", {"DRUNKSPIDER_UNICODE_DATA": ""}
+            ):
+                report = write_verification_report(
+                    "v0.4.0",
+                    "x86_64-unknown-linux-gnu",
+                    "python3",
+                    root / "verification.txt",
+                )
+                text = report.read_text(encoding="utf-8")
+
+        self.assertIn("unicode-data: bundled unicode-data/18.0.0", text)
+        self.assertIn(
+            "unicode-display-sample: configured (bundled unicode-data/18.0.0); 8 required files",
+            text,
+        )
+        self.assertNotIn(temporary, text)
+
 
 class VerificationEnvironmentTests(unittest.TestCase):
     def test_environment_info_contains_required_labels(self) -> None:

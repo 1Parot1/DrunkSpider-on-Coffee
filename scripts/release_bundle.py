@@ -398,6 +398,7 @@ def write_verification_report(
     unicode_data = os.environ.get("DRUNKSPIDER_UNICODE_DATA")
     if not unicode_data:
         unicode_data = str(ROOT / UNICODE_DATA_DIRECTORY)
+    unicode_label = source_release.unicode_data_environment_label()
     if unicode_status:
         status_kind = unicode_status.lower()
         if status_kind.startswith("passed"):
@@ -425,7 +426,7 @@ def write_verification_report(
             lines.append("unicode-display-sample: missing required files: " + ", ".join(missing))
         else:
             lines.append("unicode-display-sample-status: configured")
-            lines.append(f"unicode-display-sample: configured ({unicode_root}); 8 required files")
+            lines.append(f"unicode-display-sample: configured ({unicode_label}); 8 required files")
     destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return destination
 
