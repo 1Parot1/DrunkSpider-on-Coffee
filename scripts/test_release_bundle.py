@@ -9,6 +9,7 @@ from scripts.release_bundle import (
     UNICODE_DATA_FILES,
     create_binary_archive,
     extract_binary,
+    release_build_environment,
     verify_binary_display_sample,
     verify_binary_version,
 )
@@ -18,6 +19,30 @@ from scripts.verify_offline import verify_offline
 ROOT = Path(__file__).resolve().parent.parent
 RUST_BINARY = ROOT / "drunkspider-rust-experiment" / "target" / "debug" / "drunkspider-rust-experiment"
 EXPECTED = '[☕ = 0]\n[start]→[chirp("🕷️")]\n                    ↓\n                    [end]\n'
+
+
+class ReleaseBuildEnvironmentTests(unittest.TestCase):
+    def test_build_flags_remap_home_and_preserve_existing_flags(self) -> None:
+        with patch.dict("os.environ", {"RUSTFLAGS": "-C debuginfo=0"}, clear=True):
+            environment = release_build_environment()
+
+        flags = environment["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+        self.assertIn("-C", flags)
+        self.assertIn("debuginfo=0", flags)
+        self.assertIn(f"--remap-path-prefix={Path.home()}=~", flags)
+
+    def test_existing_encoded_flags_are_preserved(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {"CARGO_ENCODED_RUSTFLAGS": "-C\x1fopt-level=1"},
+            clear=True,
+        ):
+            environment = release_build_environment()
+
+        flags = environment["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+        self.assertIn("-C", flags)
+        self.assertIn("opt-level=1", flags)
+        self.assertIn(f"--remap-path-prefix={Path.home()}=~", flags)
 
 
 class VersionConsistencyTests(unittest.TestCase):

@@ -5449,24 +5449,14 @@ fn unicode_data_directory() -> Result<PathBuf, String> {
     let executable_directory = executable
         .parent()
         .ok_or("cannot locate executable directory for bundled Unicode data")?;
-    let executable_data = executable_directory.join("unicode-data/18.0.0");
-    if executable_data.is_dir() {
-        return Ok(executable_data);
+    for ancestor in executable_directory.ancestors().take(6) {
+        let candidate = ancestor.join("unicode-data/18.0.0");
+        if candidate.is_dir() {
+            return Ok(candidate);
+        }
     }
 
-    let source_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .ok_or("cannot locate source root for bundled Unicode data")?;
-    let source_data = source_root.join("unicode-data/18.0.0");
-    if source_data.is_dir() {
-        return Ok(source_data);
-    }
-
-    Err(format!(
-        "bundled Unicode 18.0 data directory not found; checked {} and {}",
-        executable_data.display(),
-        source_data.display()
-    ))
+    Err("bundled Unicode 18.0 data directory not found near executable".into())
 }
 
 fn write_help() -> Result<(), CliError> {

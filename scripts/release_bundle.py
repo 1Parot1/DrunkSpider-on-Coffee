@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -99,6 +100,7 @@ def build_binary(version: str, target: str) -> Path:
         raise ValueError(
             f"Cargo package version {package_version} does not match tag {version}"
         )
+    build_environment = release_build_environment()
     subprocess.run(
         [
             "cargo",
@@ -112,12 +114,28 @@ def build_binary(version: str, target: str) -> Path:
         ],
         cwd=ROOT,
         check=True,
+        env=build_environment,
     )
     target_directory = Path(metadata["target_directory"])
     binary = target_directory / target / "release" / EXECUTABLE
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError(f"release executable is missing or not executable: {binary}")
     return binary
+
+
+def release_build_environment() -> dict[str, str]:
+    environment = os.environ.copy()
+    encoded_flags = environment.get("CARGO_ENCODED_RUSTFLAGS")
+    if encoded_flags is None:
+        rustflags = shlex.split(environment.get("RUSTFLAGS", ""))
+    else:
+        rustflags = encoded_flags.split("\x1f")
+
+    path_remap = f"--remap-path-prefix={Path.home()}=~"
+    if path_remap not in rustflags:
+        rustflags.append(path_remap)
+    environment["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(rustflags)
+    return environment
 
 
 def glibc_symbol_floor(binary: Path) -> str:
