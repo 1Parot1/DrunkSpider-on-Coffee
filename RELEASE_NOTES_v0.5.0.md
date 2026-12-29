@@ -1,6 +1,6 @@
 # DrunkSpider on Coffee v0.5.0 リリースノート
 
-> **状態：準備中・未リリース。** タグ付き候補アーカイブとSHA-256の検証は完了していますが、GitHub Releaseは未公開です。公開範囲・互換性制限・検証結果をまとめた草稿として、公開前の最終確認後に確定します。
+> **公開日：2026-12-29。** [GitHub Release](https://github.com/1Parot1/DrunkSpider-on-Coffee/releases/tag/v0.5.0)から配布物を取得できます。
 
 ## 概要
 
@@ -25,4 +25,4 @@ v0.5.0では、Python CLIとRust CLIにある実験的な同期ユーザー関�
 - `v0.5.0`タグから作成したソース・バイナリアーカイブを展開し、Linux x86_64、CPython 3.14.4、Rust/Cargo 1.100.1、glibc 2.43で検証し、SHA-256を照合しました。
 - Pythonテスト549件、Rust通常テスト334件、source release・offline verificationの補助テスト24件、Python・Rust共通互換fixture 963件が成功しました。
 - Rust ignored parityテスト87件は通常の`cargo test`では実行されません。タグ作成前の同一コードに対する別実行では87件すべて成功しています。
-- これはLinux x86_64の検証環境での結果であり、他の環境での動作保証ではありません。v0.5.0はまだ未リリースです。
+- これはLinux x86_64の検証環境での結果であり、他の環境での動作保証ではありません。

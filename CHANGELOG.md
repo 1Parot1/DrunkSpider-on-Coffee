@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-> 「v0.5共通CLIケース」の件数は、`v05`を含む関数fixtureと`input-file-*`・`spidercam-*` fixtureをまとめた開発上の便宜的な集計です。fixtureに正式な版タグはありません。v0.5の公開対応範囲は仕様書記載の共通対応範囲として確定していますが、v0.5自体はまだリリースされていません。
-> タグ付き`v0.5.0`の候補ソース・バイナリアーカイブとSHA-256は、2026-12-29にLinux x86_64、CPython 3.14.4、Rust 1.100.1、glibc 2.43の環境で検証済みです。GitHub Releaseは未公開のため、この変更履歴は引き続き`Unreleased`です。
+## [0.5.0] - 2026-12-29
+
+> 「v0.5共通CLIケース」の件数は、`v05`を含む関数fixtureと`input-file-*`・`spidercam-*` fixtureをまとめた開発上の便宜的な集計です。fixtureに正式な版タグはありません。v0.5.0の公開対応範囲は仕様書記載の共通対応範囲として確定しています。
+> タグ付き`v0.5.0`のソース・バイナリアーカイブとSHA-256は、Linux x86_64、CPython 3.14.4、Rust 1.100.1、glibc 2.43の環境で検証済みです。[GitHub Release](https://github.com/1Parot1/DrunkSpider-on-Coffee/releases/tag/v0.5.0)から配布物を取得できます。
 
 ### Added
-- v0.5の公開対応範囲を、同期関数、引数・既定値・戻り値、共有リストの参照・変更・コピー、文字列とリストの添字・スライス、選択したUnicode文字列処理（`toUpper`・`toLower`・`normalizeNFC`およびUnicodeコードポイント単位の文字列操作）として確定した。Unicodeデータ版による新しい文字の結果差は完全一致を保証せず、機能は引き続き`--experimental-functions`の実験機能として提供する。v0.5自体はまだリリースされていない。
+- v0.5の公開対応範囲を、同期関数、引数・既定値・戻り値、共有リストの参照・変更・コピー、文字列とリストの添字・スライス、選択したUnicode文字列処理（`toUpper`・`toLower`・`normalizeNFC`およびUnicodeコードポイント単位の文字列操作）として確定した。Unicodeデータ版による新しい文字の結果差は完全一致を保証せず、機能は引き続き`--experimental-functions`の実験機能として提供する。
 - `run --experimental-functions`で関数経由のリストスライスについて、省略端点、終端の丸め、開始位置が終了位置を超える場合の空結果、`[:]`の浅いコピーと入れ子リスト共有を確認するPython・Rust共通fixtureを追加した。全互換ケースは963件、v0.5共通CLIケースは243件。
 - `run --experimental-functions`でユーザー関数が共有リストの単一要素を添字代入し、呼び出し元のリストと戻り値の両方に変更が反映されることを確認するPython・Rust共通fixtureを追加した。全互換ケースは962件、v0.5共通CLIケースは242件。
 - `run --experimental-functions`で、副作用のある関数を既定引数として一度だけ評価し、ユーザー関数内の`copyList`・共有されたネスト内リストの変更・コピー専用の外側要素追加・スライスの返却を組み合わせるfixtureを追加した。明示引数では既定値関数が呼ばれず、呼び出し回数・元リスト・両方の返却スライスの標準出力をPython・Rust両CLIで固定する。全互換ケースは961件、v0.5共通CLIケースは241件。
@@ -208,7 +210,7 @@
 
 ### Verification
 
-- 2026-12-29にPython単体テスト549件、Rust通常テスト334件、Rust ignored parityテスト87件、Python/Rust共通互換ケース961件が成功した。最新のSpiderCam step制御fixture、非UTF-8入力パスfixture、関数の戻り値と既定引数を使う`check`成功fixture、関数経由でUnicode文字列をスライス・大文字変換してリスト添字を読む成功fixture、関数から`normalizeNFC`を呼ぶ成功fixture、関数から返したリストスライスの長さと要素を照合する成功fixture、ユーザー関数内での浅いコピーと入れ子リスト共有を確認する成功fixture、それらを組み合わせてコピー後のスライスを返す成功fixture、既定値の副作用と浅いコピー・スライス・戻り値を組み合わせる成功fixtureも両CLIで成功した。
+- 2026-12-29にPython単体テスト549件、Rust通常テスト334件、Rust ignored parityテスト87件、Python/Rust共通互換ケース963件が成功した。最新のSpiderCam step制御fixture、非UTF-8入力パスfixture、関数の戻り値と既定引数を使う`check`成功fixture、関数経由でUnicode文字列をスライス・大文字変換してリスト添字を読む成功fixture、関数から`normalizeNFC`を呼ぶ成功fixture、関数から返したリストスライスの長さと要素を照合する成功fixture、ユーザー関数内での浅いコピーと入れ子リスト共有を確認する成功fixture、それらを組み合わせてコピー後のスライスを返す成功fixture、既定値の副作用と浅いコピー・スライス・戻り値を組み合わせる成功fixtureも両CLIで成功した。タグ付きアーカイブ検証とSHA-256照合も成功した。
 
 ## [0.4.0] - 2026-12-26
 
@@ -563,7 +565,7 @@
 
 ### Verification
 
-- v0.3.0タグから作成したソース・Linux x86_64バイナリアーカイブをLinux x86_64・CPython 3.14.4・Rust 1.100.1・glibc 2.43で検証した。配布補助テスト23件、Pythonテスト467件、Rustユニットテスト83件・CLIテスト140件、共通互換ケース220件、SHA-256照合、オフラインの `legacy` / `display` 起動が成功した。ネットワーク名前空間プローブは未実施。GitHub Releaseは未公開。
+- v0.3.0タグから作成したソース・Linux x86_64バイナリアーカイブをLinux x86_64・CPython 3.14.4・Rust 1.100.1・glibc 2.43で検証した。配布補助テスト23件、Pythonテスト467件、Rustユニットテスト83件・CLIテスト140件、共通互換ケース220件、SHA-256照合、オフラインの `legacy` / `display` 起動が成功した。ネットワーク名前空間プローブは未実施。GitHub Releaseは公開済み。
 
 このファイルには利用者に影響する変更をバージョンごとに記録します。
 詳細な対応環境・既知の差・検証状況は各バージョンのリリースノートを参照してください。
