@@ -1,0 +1,4 @@
+[☕ = 0]
+function share(items, alias = items) returns
+[function start]→[push(alias, "through alias")]→[return items]
+[start]→[source = ["root"]]→[result = share(source)]→[chirp(source)]→[chirp(result)]→[end]

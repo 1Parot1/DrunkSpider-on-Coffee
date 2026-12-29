@@ -1,0 +1,6 @@
+[☕ = 0]
+function bump() returns
+[function start]→[web calls = calls + 1]→[return calls]
+function repeat(value = bump()) returns
+[function start]→[chirp(value)]→[chirp(value)]→[return value]
+[start]→[web calls = 0]→[result = repeat()]→[chirp(result)]→[chirp(calls)]→[end]

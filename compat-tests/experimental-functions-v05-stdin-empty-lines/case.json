@@ -1,0 +1,14 @@
+{
+  "id": "experimental-functions-v05-stdin-empty-lines",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-shared-across-functions/program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": "input.bin",
+  "expected": {
+    "exit_code": 0,
+    "stdout": "expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

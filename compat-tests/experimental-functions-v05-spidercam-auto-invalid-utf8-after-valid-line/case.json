@@ -1,0 +1,34 @@
+{
+  "id": "experimental-functions-v05-spidercam-auto-invalid-utf8-after-valid-line",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-shared-across-functions/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--spidercam"
+  ],
+  "stdin": "../experimental-functions-v05-invalid-utf8-stdin-after-valid-line/stdin.bin",
+  "expected": {
+    "exit_code": 1,
+    "stdout": {
+      "mode": "contains",
+      "items": ["first\n1\n"]
+    },
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "experimental-input-error",
+          "line": 15,
+          "column": 34
+        }
+      ],
+      "contains": [
+        "[SpiderCam step=9 before line=13 offset=34 caffeine=0]",
+        "function: read_meal",
+        "[SpiderCam step=10 before line=15 offset=34 caffeine=0]",
+        "input failed: input is not valid UTF-8 at byte 1"
+      ]
+    }
+  }
+}

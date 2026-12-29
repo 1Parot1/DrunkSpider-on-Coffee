@@ -1,0 +1,4 @@
+[☕ = 0]
+function add(value, increment = 2) returns
+[function start]→[return value + increment]
+[start]→[total = add(40)]→[end]

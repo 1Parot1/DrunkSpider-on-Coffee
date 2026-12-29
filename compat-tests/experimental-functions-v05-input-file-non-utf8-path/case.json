@@ -1,0 +1,18 @@
+{
+  "id": "experimental-functions-v05-input-file-non-utf8-path",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file",
+    "input-\udcff.txt"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "../experimental-functions-v05-input-file-function/expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

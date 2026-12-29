@@ -1,0 +1,4 @@
+[☕ = 0]
+function uppercase(value = toUpper(true)) returns
+[function start]→[chirp("body started")]→[return value]
+[start]→[chirp("before")]→[answer = uppercase()]→[chirp("after")]→[end]

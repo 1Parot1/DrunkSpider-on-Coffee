@@ -1,0 +1,6 @@
+[☕ = 0]
+function no_value()
+[function start]→[chirp("ran")]→[end]
+function target(value = length(no_value())) returns
+[function start]→[return value]
+[start]→[answer = target("ready")]→[chirp(answer)]→[end]

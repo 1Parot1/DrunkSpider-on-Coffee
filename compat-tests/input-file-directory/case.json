@@ -1,0 +1,22 @@
+{
+  "id": "input-file-directory",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file",
+    "../experimental-functions-v05-input-file-function"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": [
+        "experimental-functions-v05-input-file-function",
+        "Is a directory"
+      ]
+    }
+  }
+}

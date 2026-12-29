@@ -1,0 +1,4 @@
+[☕ = 0]
+function target(value = containsText("coffee", chirp("not a value"))) returns
+[function start]→[return value]
+[start]→[answer = target(true)]→[chirp(answer)]→[end]

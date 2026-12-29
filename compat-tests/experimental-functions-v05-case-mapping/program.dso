@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[source = "straße"]→[upper = toUpper(source)]→[lower = toLower("ΟΣ")]→[chirp(upper)]→[chirp(lower)]→[chirp(toLower("İ"))]→[chirp(toUpper("ﬃ"))]→[chirp(toUpper("ı"))]→[decomposed = toUpper("e\u{301}")]→[chirp(decomposed)]→[chirp(source)]→[end]

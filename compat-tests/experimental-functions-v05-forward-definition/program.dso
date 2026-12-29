@@ -1,0 +1,6 @@
+[☕ = 0]
+function caller() returns
+[function start]→[return callee(40)]
+function callee(value) returns
+[function start]→[return value + 2]
+[start]→[chirp(caller())]→[end]

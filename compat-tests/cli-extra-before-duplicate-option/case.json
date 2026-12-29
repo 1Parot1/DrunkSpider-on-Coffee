@@ -1,0 +1,21 @@
+{
+  "id": "cli-extra-before-duplicate-option",
+  "command": ["run"],
+  "source": "../cli-double-dash-source/--help",
+  "args": [
+    "extra-one",
+    "extra-two",
+    "--experimental-functions",
+    "--experimental-functions"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": ["unrecognized arguments: extra-one extra-two"],
+      "not_contains": ["may only be specified once"]
+    }
+  }
+}

@@ -4599,7 +4599,7 @@ fn negative_ascii_numeric_prefixes_are_source_names() {
         assert!(output.stdout.is_empty(), "{name}");
         assert!(
             legacy_view(String::from_utf8_lossy(&output.stderr).into_owned())
-                .contains("unrecognized option"),
+                .contains("usage:"),
             "{name}"
         );
     }

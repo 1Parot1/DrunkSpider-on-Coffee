@@ -1,0 +1,4 @@
+[☕ = 0]
+function append(items = web shared) returns
+[function start]→[push(items, "callee")]→[return items]
+[start]→[web shared = ["root"]]→[result = append()]→[push(result, "caller")]→[chirp(shared)]→[end]

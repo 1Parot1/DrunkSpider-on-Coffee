@@ -42,6 +42,42 @@ CATEGORY_PATTERNS = (
     ),
     ("invalid-box", re.compile(r"^unsupported or invalid box(?:\s|$)")),
     ("caffeine-exhausted", re.compile(r"^caffeine exhausted before while body$")),
+    (
+        "experimental-index-slice-error",
+        re.compile(
+            r"^(?:string|list) index (?:requires an integer|out of range)$"
+            r"|^slice (?:start|end) (?:requires an integer|must be nonnegative)$"
+        ),
+    ),
+    (
+        "experimental-input-error",
+        re.compile(r"^input failed: input is not valid UTF-8 at byte [0-9]+$"),
+    ),
+    (
+        "experimental-function-depth-error",
+        re.compile(r"^function call depth exceeds [0-9]+$"),
+    ),
+    (
+        "experimental-function-error",
+        re.compile(
+            r"^undefined function: .+$"
+            r"|^function .+ expects [0-9]+ arguments; got [0-9]+$"
+            r"|^function .+ does not return a value$"
+            r"|^function .+ requires a value on every return$"
+            r"|^function .+ requires a return without a value$"
+            r"|^function .+ requires a return without a value$"
+            r"|^missing execution map for function .+$"
+            r"|^function definitions must precede the main execution map$"
+            r"|^function declarations are not supported by this CLI$"
+            r"|^expected function name\(parameters\) with optional returns$"
+            r"|^invalid or reserved function or parameter name; expected a supported default expression(?:: .+)?$"
+            r"|^duplicate function parameter$"
+            r"|^toUpper requires a string$"
+            r"|^(?:containsText|startsWith|endsWith|findText|findTextLast) requires two strings$"
+            r"|^default value .+ cannot reference current or later parameter:"
+            r"|^default parameters must follow required parameters$"
+        ),
+    ),
     ("undefined-variable", re.compile(r"^undefined variable:")),
     ("unreachable-box", re.compile(r"^unreachable box:")),
     (
@@ -437,6 +473,7 @@ def diagnostics_from(stderr: bytes) -> list[dict[str, int | str]]:
             continue
         if line.startswith(
             (
+                "unrecognized arguments:",
                 "unrecognized option:",
                 "ambiguous option:",
                 "option does not accept a value:",
@@ -560,6 +597,13 @@ def verify_result(
         ]
         if missing:
             failures.append(f"{label}: stderr is missing required content {missing!r}")
+        unexpected = [
+            item
+            for item in stderr_spec.get("not_contains", [])
+            if item.encode("utf-8") in legacy_display_view(result.stderr)
+        ]
+        if unexpected:
+            failures.append(f"{label}: stderr unexpectedly contains {unexpected!r}")
     elif mode == "diagnostics":
         actual_diagnostics = diagnostics_from(result.stderr)
         expected_diagnostics = stderr_spec.get("items")

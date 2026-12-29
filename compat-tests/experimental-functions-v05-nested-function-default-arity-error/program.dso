@@ -1,0 +1,6 @@
+[☕ = 0]
+function supply(value) returns
+[function start]→[return value]
+function target(value = replace("coffee", supply(), "x")) returns
+[function start]→[return value]
+[start]→[answer = target("ready")]→[chirp(answer)]→[end]

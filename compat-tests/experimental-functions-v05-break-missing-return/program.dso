@@ -1,0 +1,8 @@
+[☕ = 1]
+function stop(flag) returns
+[function start]→[while (flag)]─[true]→[break]
+                 │
+                 [false]
+                 ↓
+                 [end]
+[start]→[answer = stop(true)]→[end]

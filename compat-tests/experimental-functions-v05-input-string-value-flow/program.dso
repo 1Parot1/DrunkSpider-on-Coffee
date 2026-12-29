@@ -1,0 +1,15 @@
+[☕ = 0]
+
+function read_one() returns
+                                 [function start]
+                                 ↓
+[return web food]←[input]─[eat fly as web food]
+                                 │
+                                 [done]
+                                 ↓
+                                 [return "done"]
+
+function echo(value = web food) returns
+[function start]→[return value]
+
+[start]→[answer = echo(read_one())]→[chirp(answer)]→[answer = echo()]→[chirp(answer)]→[end]

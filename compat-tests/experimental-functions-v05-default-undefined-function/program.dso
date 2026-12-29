@@ -1,0 +1,4 @@
+[☕ = 0]
+function target(value = missing()) returns
+[function start]→[return value]
+[start]→[answer = target(7)]→[chirp(answer)]→[end]

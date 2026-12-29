@@ -1,8 +1,8 @@
 {
   "id": "cli-unknown-option",
-  "command": ["run"],
+  "command": ["--unknown", "run"],
   "source": "program.dso",
-  "args": ["--unknown"],
+  "args": [],
   "stdin": null,
   "expected": {
     "exit_code": 2,

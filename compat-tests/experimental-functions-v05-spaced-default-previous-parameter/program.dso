@@ -1,0 +1,4 @@
+[☕ = 0]
+function total(first   =   5   ,   second   =   first + 2) returns
+[function start]→[return second]
+[start]→[chirp(total())]→[end]

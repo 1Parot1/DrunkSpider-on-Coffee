@@ -1,0 +1,6 @@
+[☕ = 0]
+function notify()
+[function start]→[return]
+function relay() returns
+[function start]→[return notify()]
+[start]→[chirp(relay())]→[end]

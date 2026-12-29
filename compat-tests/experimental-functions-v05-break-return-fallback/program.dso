@@ -1,0 +1,8 @@
+[☕ = 1]
+function fallback(flag) returns
+[function start]→[while (flag)]─[true]→[break]
+                 │
+                 [false]
+                 ↓
+                 [return 7]
+[start]→[first = fallback(false)]→[chirp(first)]→[second = fallback(true)]→[chirp(second)]→[end]

@@ -1,0 +1,6 @@
+[☕ = 0]
+function fold(value) returns
+[function start]→[return value]
+function fold(left, right) returns
+[function start]→[return left + right]
+[start]→[chirp(fold(1))]→[end]

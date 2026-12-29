@@ -1,0 +1,8 @@
+[☕ = 0]
+function choose(flag) returns
+[function start]→[if (flag)]─[true]→[return 1]
+                 │
+                 [false]
+                 ↓
+                 [end]
+[start]→[answer = choose(true)]→[chirp(answer)]→[end]

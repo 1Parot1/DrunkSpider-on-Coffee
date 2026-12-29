@@ -1,0 +1,4 @@
+[☕ = 0]
+function combine(value, total = value + web value) returns
+[function start]→[return total]
+[start]→[web value = 10]→[answer = combine(5)]→[chirp(answer)]→[web value = 20]→[answer = combine(5)]→[chirp(answer)]→[answer = combine(5, 99)]→[chirp(answer)]→[end]

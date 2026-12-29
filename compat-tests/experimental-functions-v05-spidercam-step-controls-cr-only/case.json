@@ -1,0 +1,24 @@
+{
+  "id": "experimental-functions-v05-spidercam-step-controls-cr-only",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--spidercam-step",
+    "--input-file",
+    "../experimental-functions-v05-input-file-function/input.txt"
+  ],
+  "stdin": "controls.bin",
+  "expected": {
+    "exit_code": 130,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": [
+        "[SpiderCam step=1 before line=12 offset=1 caffeine=0]",
+        "[SpiderCam step=2 before line=12 offset=9 caffeine=0]",
+        "SpiderCam interrupted: end of control input"
+      ]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+[☕ = 0]
+function ascend(n, marker = n) returns
+[function start]→[if(n < 3)]─[true]→[chirp(marker)]→[web next = n + 1]→[return ascend(next)]
+                 │
+                 [false]
+                 ↓
+                 [chirp(marker)]→[return marker]
+[start]→[answer = ascend(0)]→[chirp(answer)]→[end]

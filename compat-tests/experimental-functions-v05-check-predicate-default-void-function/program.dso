@@ -1,0 +1,6 @@
+[☕ = 0]
+function logWord()
+[function start]→[chirp("not a value")]→[end]
+function target(value = containsText("coffee", logWord())) returns
+[function start]→[return value]
+[start]→[answer = target(true)]→[chirp(answer)]→[end]

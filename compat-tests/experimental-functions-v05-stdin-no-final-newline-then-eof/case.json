@@ -1,0 +1,17 @@
+{
+  "id": "experimental-functions-v05-stdin-no-final-newline-then-eof",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-shared-across-functions/program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": "../experimental-functions-v05-input-file-no-final-newline/input.txt",
+  "expected": {
+    "exit_code": 0,
+    "stdout": {
+      "mode": "contains",
+      "items": ["from-file\n1\nmeal done\n0\n"]
+    },
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

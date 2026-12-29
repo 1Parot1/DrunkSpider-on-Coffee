@@ -1,0 +1,23 @@
+{
+  "id": "experimental-functions-v05-stdin-invalid-utf8-buffer-boundary",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": "stdin.bin",
+  "expected": {
+    "exit_code": 1,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "experimental-input-error",
+          "line": 6,
+          "column": 34
+        }
+      ],
+      "contains": ["input failed: input is not valid UTF-8 at byte 8191"]
+    }
+  }
+}

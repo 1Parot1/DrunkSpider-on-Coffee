@@ -1,0 +1,15 @@
+{
+  "id": "experimental-functions-v05-builtin-default-excess-arity-error",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": ["line 2: length expects exactly one supported argument"]
+    }
+  }
+}

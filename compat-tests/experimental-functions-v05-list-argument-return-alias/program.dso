@@ -1,0 +1,4 @@
+[☕ = 0]
+function append(items) returns
+[function start]→[push(items, "from argument")]→[return items]
+[start]→[items = ["root"]]→[result = append(items)]→[push(result, "from return")]→[chirp(items)]→[chirp(result)]→[end]

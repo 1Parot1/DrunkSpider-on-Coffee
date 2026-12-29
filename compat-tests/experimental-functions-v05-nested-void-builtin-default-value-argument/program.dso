@@ -1,0 +1,4 @@
+[☕ = 0]
+function target(value = length(push(items, "extra"))) returns
+[function start]→[return value]
+[start]→[web items = ["root"]]→[answer = target(7)]→[chirp(answer)]→[chirp(items)]→[end]

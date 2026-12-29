@@ -1,0 +1,25 @@
+{
+  "id": "experimental-functions-v05-spidercam-step-q-cr-eof",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--spidercam-step",
+    "--input-file",
+    "../experimental-functions-v05-input-file-function/input.txt"
+  ],
+  "stdin": "controls.bin",
+  "expected": {
+    "exit_code": 130,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": [
+        "[SpiderCam step=3 before line=4 offset=34 caffeine=0]",
+        "function: read_one",
+        "SpiderCam interrupted by user"
+      ],
+      "not_contains": ["SpiderCam control I/O failed"]
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "id": "experimental-functions-v05-input-file-long-line-crlf-boundary",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-shared-across-functions/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file",
+    "../experimental-functions-v05-stdin-long-line-crlf-boundary/stdin.bin"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": {
+      "mode": "contains",
+      "items": ["END\n1\n", "second\n1\n"]
+    },
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

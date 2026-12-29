@@ -1,0 +1,4 @@
+[☕ = 0]
+function uppercase(value) returns
+[function start]→[return toUpper(value)]
+[start]→[chirp(uppercase(true))]→[chirp("after")]→[end]

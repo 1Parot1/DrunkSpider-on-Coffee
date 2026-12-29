@@ -1,0 +1,20 @@
+{
+  "id": "spidercam-step-unknown-control-does-not-advance",
+  "command": ["run"],
+  "source": "../spidercam-step/program.dso",
+  "args": ["--spidercam-step"],
+  "stdin": "controls.txt",
+  "expected": {
+    "exit_code": 130,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": [
+        "[SpiderCam step=1 before line=2 offset=1 caffeine=0]",
+        "[SpiderCam] Unknown command; press Enter or type q.",
+        "SpiderCam interrupted by user"
+      ],
+      "not_contains": ["[SpiderCam step=2"]
+    }
+  }
+}

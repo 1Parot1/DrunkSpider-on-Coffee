@@ -1,0 +1,15 @@
+{
+  "id": "experimental-functions-v05-builtin-default-three-arity-excess",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": ["line 2: replace expects exactly 3 supported arguments"]
+    }
+  }
+}

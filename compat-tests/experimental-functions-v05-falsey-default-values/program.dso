@@ -1,0 +1,6 @@
+[☕ = 0]
+function increment(value = 0) returns
+[function start]→[return value + 1]
+function decorate(value = "") returns
+[function start]→[return value + "!"]
+[start]→[chirp(increment())]→[chirp(increment(4))]→[chirp(decorate())]→[chirp(decorate("x"))]→[end]

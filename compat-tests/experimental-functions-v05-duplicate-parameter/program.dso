@@ -1,0 +1,4 @@
+[☕ = 0]
+function merge(item, item) returns
+[function start]→[return item]
+[start]→[chirp(merge(1, 2))]→[end]

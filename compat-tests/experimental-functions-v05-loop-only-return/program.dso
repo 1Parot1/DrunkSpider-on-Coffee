@@ -1,0 +1,8 @@
+[☕ = 0]
+function firstMatch(flag) returns
+[function start]→[while (flag)]─[true]→[return 1]
+                 │
+                 [false]
+                 ↓
+                 [end]
+[start]→[answer = firstMatch(false)]→[end]

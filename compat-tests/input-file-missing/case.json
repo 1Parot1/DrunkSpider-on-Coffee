@@ -1,0 +1,22 @@
+{
+  "id": "input-file-missing",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file",
+    "does-not-exist.txt"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": [
+        "does-not-exist.txt",
+        "No such file or directory"
+      ]
+    }
+  }
+}

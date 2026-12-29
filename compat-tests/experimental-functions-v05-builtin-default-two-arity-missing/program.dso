@@ -1,0 +1,4 @@
+[☕ = 0]
+function target(value = split("coffee")) returns
+[function start]→[return value]
+[start]→[answer = target("ready")]→[chirp(answer)]→[end]

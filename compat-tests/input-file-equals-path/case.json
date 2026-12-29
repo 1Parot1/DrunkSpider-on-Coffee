@@ -1,0 +1,17 @@
+{
+  "id": "input-file-equals-path",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file=input=demo.txt"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "../experimental-functions-v05-input-file-function/expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

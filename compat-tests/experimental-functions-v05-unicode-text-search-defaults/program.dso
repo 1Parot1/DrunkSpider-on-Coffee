@@ -1,0 +1,16 @@
+[☕ = 0]
+function sample() returns
+[function start]→[return "あ🕷️éあ"]
+function spider() returns
+[function start]→[return "🕷"]
+function first(value = findText(sample(), spider())) returns
+[function start]→[return value]
+function last(value = findTextLast(sample(), "あ")) returns
+[function start]→[return value]
+function emptyFirst(value = findText(sample(), "")) returns
+[function start]→[return value]
+function emptyLast(value = findTextLast(sample(), "")) returns
+[function start]→[return value]
+function noNormalization(value = findText(sample(), "é")) returns
+[function start]→[return value]
+[start]→[chirp(first())]→[chirp(last())]→[chirp(emptyFirst())]→[chirp(emptyLast())]→[chirp(noNormalization())]→[end]

@@ -1,0 +1,8 @@
+[☕ = 0]
+function identity(value) returns
+[function start]→[return value]
+function target(value = identity(seed + offset), label = toString(offset)) returns
+[function start]→[local offset = 70]→[chirp(label)]→[return value + offset]
+function caller(seed) returns
+[function start]→[local offset = 60]→[return target()]
+[start]→[web seed = 3]→[web offset = 4]→[answer = caller(50)]→[chirp(answer)]→[chirp(web seed)]→[chirp(web offset)]→[end]

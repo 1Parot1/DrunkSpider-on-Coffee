@@ -1,0 +1,21 @@
+[☕ = 0]
+
+function read_food() returns
+                                 [function start]
+                                 ↓
+[return 1]←[chirp(food)]←[input]─[eat fly as food]
+                                 │
+                                 [done]
+                                 ↓
+                                 [chirp("food done")]→[return 0]
+
+function read_meal() returns
+                                 [function start]
+                                 ↓
+[return 1]←[chirp(meal)]←[input]─[eat fly as meal]
+                                 │
+                                 [done]
+                                 ↓
+                                 [chirp("meal done")]→[return 0]
+
+[start]→[answer = read_food()]→[chirp(answer)]→[answer = read_meal()]→[chirp(answer)]→[end]

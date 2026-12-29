@@ -1,0 +1,14 @@
+{
+  "id": "experimental-functions-v05-input-string-value-flow",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": "stdin.txt",
+  "expected": {
+    "exit_code": 0,
+    "stdout": "expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

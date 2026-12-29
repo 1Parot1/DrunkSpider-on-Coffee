@@ -1,0 +1,4 @@
+[☕ = 0]
+function   spaced(   )   returns
+[function start]→[return 21]
+[start]→[chirp(spaced())]→[end]

@@ -1,0 +1,14 @@
+{
+  "id": "experimental-functions-v05-nested-list-default-commas",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

@@ -1,0 +1,2 @@
+[☕ = 0]
+[start]→[chirp("abc"[:toNumber("-1")])]→[end]

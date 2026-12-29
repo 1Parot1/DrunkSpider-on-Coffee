@@ -1,0 +1,6 @@
+[☕ = 0]
+function makeItems() returns
+[function start]→[return split("a,b", ",")]
+function useItems(first = makeItems(), second = first) returns
+[function start]→[push(second, "callee")]→[chirp(first)]→[chirp(second)]→[return first]
+[start]→[result = useItems()]→[push(result, "caller")]→[chirp(result)]→[end]

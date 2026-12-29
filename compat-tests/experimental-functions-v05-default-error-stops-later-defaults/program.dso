@@ -1,0 +1,6 @@
+[☕ = 0]
+function announce(value) returns
+[function start]→[chirp(value)]→[return value]
+function target(first = announce("first"), second = toUpper(true), third = announce("third")) returns
+[function start]→[chirp("body started")]→[return first]
+[start]→[chirp("before")]→[answer = target()]→[chirp("after")]→[end]

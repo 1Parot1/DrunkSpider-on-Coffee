@@ -1,0 +1,11 @@
+[☕ = 0]
+function bump() returns
+[function start]→[web count = count + 1]→[return count]
+
+function pair(left, right) returns
+[function start]→[chirp(left)]→[chirp(right)]→[return left + right]
+
+function with_default(value = bump()) returns
+[function start]→[return value]
+
+[start]→[web count = 0]→[explicit = with_default(99)]→[chirp(count)]→[omitted = with_default()]→[chirp(omitted)]→[chirp(count)]→[total = pair(bump(), bump())]→[chirp(total)]→[chirp(count)]→[end]

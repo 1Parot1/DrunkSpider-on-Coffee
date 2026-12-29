@@ -1,0 +1,10 @@
+[☕ = 0]
+function makeItems() returns
+[function start]→[return split("a,b", ",")]
+function borrowItems() returns
+[function start]→[return web existing]
+function append(items = makeItems()) returns
+[function start]→[push(items, "callee")]→[return items]
+function appendExisting(items = borrowItems()) returns
+[function start]→[push(items, "changed")]→[return items]
+[start]→[web existing = ["shared"]]→[first = append()]→[second = append()]→[push(first, "caller")]→[chirp(first)]→[chirp(second)]→[returned = appendExisting()]→[chirp(existing)]→[chirp(returned)]→[end]

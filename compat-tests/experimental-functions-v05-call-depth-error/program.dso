@@ -1,0 +1,8 @@
+[☕ = 0]
+function climb(n) returns
+[function start]→[if(n < 256)]─[true]→[web next = climb(n + 1)]→[return next]
+                 │
+                 [false]
+                 ↓
+                 [return n]
+[start]→[web result = climb(0)]→[chirp(result)]→[end]

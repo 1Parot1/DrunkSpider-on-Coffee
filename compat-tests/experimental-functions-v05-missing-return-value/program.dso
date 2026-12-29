@@ -1,0 +1,4 @@
+[☕ = 0]
+function calculate() returns
+[function start]→[chirp("entered")]→[end]
+[start]→[calculate()]→[end]

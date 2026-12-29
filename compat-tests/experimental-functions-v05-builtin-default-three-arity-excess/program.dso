@@ -1,0 +1,4 @@
+[☕ = 0]
+function target(value = replace("coffee", "c", "x", "y")) returns
+[function start]→[return value]
+[start]→[answer = target("ready")]→[chirp(answer)]→[end]

@@ -1,0 +1,4 @@
+[☕ = 0]
+function echo(value = "coffee") returns
+[function start]→[return value]
+[start]→[answer = echo()]→[chirp(answer)]→[end]

@@ -1,0 +1,26 @@
+{
+  "id": "experimental-functions-v05-stdin-invalid-utf8-after-crlf-line",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-shared-across-functions/program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": "stdin.bin",
+  "expected": {
+    "exit_code": 1,
+    "stdout": {
+      "mode": "contains",
+      "items": ["first\n1\n"]
+    },
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "experimental-input-error",
+          "line": 15,
+          "column": 34
+        }
+      ],
+      "contains": ["input failed: input is not valid UTF-8 at byte 1"]
+    }
+  }
+}

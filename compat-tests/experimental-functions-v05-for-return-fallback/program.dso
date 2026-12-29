@@ -1,0 +1,8 @@
+[☕ = 1]
+function fallback(limit) returns
+[function start]→[for (index = 0; index < limit; index = index + 1)]─[true]→[return index]
+                 │
+                 [false]
+                 ↓
+                 [return 99]
+[start]→[first = fallback(0)]→[chirp(first)]→[second = fallback(1)]→[chirp(second)]→[end]

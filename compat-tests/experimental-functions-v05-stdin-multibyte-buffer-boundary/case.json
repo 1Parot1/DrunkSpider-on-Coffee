@@ -1,0 +1,17 @@
+{
+  "id": "experimental-functions-v05-stdin-multibyte-buffer-boundary",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-shared-across-functions/program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": "stdin.bin",
+  "expected": {
+    "exit_code": 0,
+    "stdout": {
+      "mode": "contains",
+      "items": ["START", "🙂END\n1\n", "second\n1\n"]
+    },
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

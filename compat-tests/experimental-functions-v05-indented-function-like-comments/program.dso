@@ -1,0 +1,6 @@
+[☕ = 0]
+  // function before() returns
+function actual() returns
+[function start]→[return 12]
+  // function before_main() returns
+[start]→[chirp(actual())]→[end]

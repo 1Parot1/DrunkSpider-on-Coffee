@@ -1,0 +1,22 @@
+{
+  "id": "experimental-functions-v05-spidercam-defaults",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-false-default/program.dso",
+  "args": ["--experimental-functions", "--spidercam"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "stdout.txt",
+    "stderr": {
+      "mode": "contains",
+      "items": [
+        "[SpiderCam step=3 before line=3 offset=1 caffeine=0]",
+        "function: default_flag",
+        "variables: {value=false}",
+        "[SpiderCam step=6 before line=3 offset=1 caffeine=0]",
+        "variables: {value=true}",
+        "[SpiderCam step=8 finished line=4 offset=61 caffeine=0]"
+      ]
+    }
+  }
+}

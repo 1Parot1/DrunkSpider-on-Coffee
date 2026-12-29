@@ -1,0 +1,23 @@
+{
+  "id": "experimental-functions-v05-call-depth-error",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 1,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "experimental-function-depth-error",
+          "line": 3,
+          "column": 39
+        }
+      ],
+      "contains": ["function call depth exceeds 256"]
+    }
+  }
+}

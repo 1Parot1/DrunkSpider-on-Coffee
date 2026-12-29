@@ -1,0 +1,8 @@
+[☕ = 0]
+function invalidText() returns
+[function start]→[chirp("first argument")]→[return true]
+function laterText() returns
+[function start]→[chirp("second argument")]→[return "coffee"]
+function target(value = containsText(invalidText(), laterText())) returns
+[function start]→[chirp("function body")]→[return value]
+[start]→[answer = target()]→[chirp("after call")]→[end]

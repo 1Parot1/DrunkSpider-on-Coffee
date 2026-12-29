@@ -1,0 +1,4 @@
+[☕ = 0]
+function separate(first = ["root"], second = ["root"]) returns
+[function start]→[push(first, "first")]→[chirp(first)]→[chirp(second)]→[return second]
+[start]→[answer = separate()]→[chirp(answer)]→[end]

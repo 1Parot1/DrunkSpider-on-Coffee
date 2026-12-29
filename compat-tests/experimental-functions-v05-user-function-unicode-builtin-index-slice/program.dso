@@ -1,0 +1,4 @@
+[☕ = 0]
+function upperMiddle(text) returns
+[function start]→[return toUpper(text[1:2])]
+[start]→[letters = ["x", "ß", "y"]]→[chirp(upperMiddle("aäz"))]→[chirp(letters[1])]→[end]

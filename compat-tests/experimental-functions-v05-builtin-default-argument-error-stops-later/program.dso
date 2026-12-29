@@ -1,0 +1,8 @@
+[☕ = 0]
+function take() returns
+[function start]→[value = pop(queue)]→[chirp(value)]→[return value]
+function fail() returns
+[function start]→[value = toUpper(true)]→[return value]
+function display(value = replace(take(), fail(), take())) returns
+[function start]→[chirp("body")]→[return value]
+[start]→[web queue = ["x", "b", "abc"]]→[answer = display()]→[chirp("after")]→[end]

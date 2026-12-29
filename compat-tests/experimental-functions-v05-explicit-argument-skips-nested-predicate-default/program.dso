@@ -1,0 +1,6 @@
+[☕ = 0]
+function word() returns
+[function start]→[chirp("default evaluated")]→[return "coffee"]
+function target(value = containsText("coffee", word())) returns
+[function start]→[return value]
+[start]→[answer = target(false)]→[chirp(answer)]→[end]

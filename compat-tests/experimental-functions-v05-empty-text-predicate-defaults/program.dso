@@ -1,0 +1,12 @@
+[☕ = 0]
+function text() returns
+[function start]→[return "coffee"]
+function empty() returns
+[function start]→[return ""]
+function hasPart(value = containsText(text(), empty())) returns
+[function start]→[return value]
+function starts(value = startsWith(text(), empty())) returns
+[function start]→[return value]
+function ends(value = endsWith(text(), empty())) returns
+[function start]→[return value]
+[start]→[chirp(hasPart())]→[chirp(starts())]→[chirp(ends())]→[end]

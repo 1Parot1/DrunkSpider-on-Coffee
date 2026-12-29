@@ -1,0 +1,4 @@
+[☕ = 0]
+[start]→[chirp(later())]→[end]
+function later() returns
+[function start]→[return 42]

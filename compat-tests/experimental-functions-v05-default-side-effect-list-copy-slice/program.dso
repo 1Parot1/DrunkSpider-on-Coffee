@@ -1,0 +1,6 @@
+[☕ = 0]
+function default_tag() returns
+[function start]→[web calls = calls + 1]→[return "default-tag"]
+function transform(items, tag = default_tag()) returns
+[function start]→[copied = copyList(items)]→[push(copied[0], tag)]→[push(copied, "copy-only")]→[return copied[0:2]]
+[start]→[web calls = 0]→[nested = [["seed"], "tail"]]→[first = transform(nested)]→[chirp(first)]→[second = transform(nested, "explicit-tag")]→[chirp(calls)]→[chirp(nested)]→[chirp(second)]→[end]

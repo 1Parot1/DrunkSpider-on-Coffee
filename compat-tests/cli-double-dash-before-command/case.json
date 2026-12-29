@@ -1,0 +1,17 @@
+{
+  "id": "cli-double-dash-before-command",
+  "command": [
+    "--",
+    "run"
+  ],
+  "source": "../cli-double-dash-source/--help",
+  "args": [],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "../cli-double-dash-source/expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

@@ -1,0 +1,4 @@
+[☕ = 0]
+function sliceBoundaries(items) returns
+[function start]→[full = items[:]]→[push(full, "outer-only")]→[push(full[0], "nested-shared")]→[prefix = items[:2]]→[tail = items[2:]]→[clamped = items[:99]]→[empty = items[3:1]]→[return [items, full, prefix, tail, clamped, empty]]
+[start]→[items = [["seed"], "b", "c"]]→[results = sliceBoundaries(items)]→[chirp(results)]→[end]

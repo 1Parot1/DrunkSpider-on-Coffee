@@ -1,0 +1,4 @@
+[☕ = 0]
+function update(value) returns
+[function start]→[chirp(value)]→[chirp(web value)]→[web value = web value + 1]→[return value]
+[start]→[web value = 10]→[answer = update(20)]→[chirp(answer)]→[chirp(web value)]→[end]

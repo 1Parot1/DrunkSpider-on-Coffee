@@ -1,0 +1,4 @@
+[☕ = 0]
+function default_flag(value = false) returns
+[function start]→[return value]
+[start]→[chirp(default_flag())]→[chirp(default_flag(true))]→[end]

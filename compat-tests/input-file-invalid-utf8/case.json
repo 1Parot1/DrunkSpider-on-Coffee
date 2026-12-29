@@ -1,0 +1,19 @@
+{
+  "id": "input-file-invalid-utf8",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file",
+    "input.bin"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": ["input file", "is not valid UTF-8 at byte 1"]
+    }
+  }
+}

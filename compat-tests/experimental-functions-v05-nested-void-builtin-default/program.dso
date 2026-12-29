@@ -1,0 +1,4 @@
+[☕ = 0]
+function target(value = missing(push(items, "extra"))) returns
+[function start]→[return value]
+[start]→[web items = ["root"]]→[answer = target(7)]→[chirp(answer)]→[end]

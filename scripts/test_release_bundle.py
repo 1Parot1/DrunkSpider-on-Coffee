@@ -48,7 +48,7 @@ class ReleaseBuildEnvironmentTests(unittest.TestCase):
 class VersionConsistencyTests(unittest.TestCase):
     def test_cargo_package_version_matches_release_tag(self) -> None:
         from scripts.release_bundle import verify_cargo_version
-        verify_cargo_version("v0.4.0")
+        verify_cargo_version("v0.5.0")
 
     def test_cargo_package_version_rejects_wrong_tag(self) -> None:
         from scripts.release_bundle import verify_cargo_version
@@ -60,7 +60,7 @@ class BinaryVersionTests(unittest.TestCase):
     def test_real_binary_version_matches_release(self) -> None:
         from scripts.release_bundle import verify_binary_version
         if RUST_BINARY.is_file():
-            verify_binary_version(RUST_BINARY, "v0.4.0")
+            verify_binary_version(RUST_BINARY, "v0.5.0")
 
     def test_wrong_expected_release_version_is_rejected(self) -> None:
         from scripts.release_bundle import verify_binary_version
@@ -227,7 +227,7 @@ class BinaryArchiveUnicodeDataTests(unittest.TestCase):
                 return_value="2.34",
             ):
                 archive_path = create_binary_archive(
-                    "v0.4.0", "test-target", RUST_BINARY
+                    "v0.5.0", "test-target", RUST_BINARY
                 )
 
             executable = extract_binary(
@@ -235,7 +235,7 @@ class BinaryArchiveUnicodeDataTests(unittest.TestCase):
                 Path(temporary) / "extracted",
                 archive_path.name.removesuffix(".tar.gz"),
             )
-            verify_binary_version(executable, "v0.4.0")
+            verify_binary_version(executable, "v0.5.0")
             verify_offline(
                 ROOT / "drunkspider-prototype" / "drunkspider.py",
                 executable,

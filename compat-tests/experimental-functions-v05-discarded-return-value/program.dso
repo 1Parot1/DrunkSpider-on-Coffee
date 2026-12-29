@@ -1,0 +1,4 @@
+[☕ = 0]
+function compute() returns
+[function start]→[chirp("called")]→[return 42]
+[start]→[compute()]→[chirp("after")]→[end]

@@ -1,0 +1,4 @@
+[☕ = 0]
+function log()
+[function start]→[return 1]
+[start]→[log()]→[end]

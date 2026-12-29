@@ -1,0 +1,4 @@
+[☕ = 0]
+function   show(   value   =   40,   label   =   "default"   )   returns
+[function start]→[chirp(label)]→[return value]
+[start]→[chirp(show())]→[end]

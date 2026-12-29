@@ -1,0 +1,24 @@
+{
+  "id": "experimental-functions-v05-spidercam-auto-input-file-ignores-invalid-stdin",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--spidercam",
+    "--input-file",
+    "../experimental-functions-v05-input-file-function/input.txt"
+  ],
+  "stdin": "../experimental-functions-v05-invalid-utf8-stdin-after-valid-line/stdin.bin",
+  "expected": {
+    "exit_code": 0,
+    "stdout": "../experimental-functions-v05-input-file-function/expected.stdout",
+    "stderr": {
+      "mode": "contains",
+      "items": [
+        "[SpiderCam step=",
+        "function: read_one",
+        "variables: {food=from-file}"
+      ]
+    }
+  }
+}

@@ -1,0 +1,4 @@
+[☕ = 0]
+function middle(items) returns
+[function start]→[return items[1:3]]
+[start]→[items = ["first", "second", "third", "fourth"]]→[result = middle(items)]→[chirp(length(result))]→[chirp(result[0])]→[chirp(result[1])]→[end]

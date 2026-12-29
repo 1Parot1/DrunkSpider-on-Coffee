@@ -1,0 +1,4 @@
+[☕ = 0]
+function inspect(values = [1, [2, 3]]) returns
+[function start]→[chirp(values)]→[return length(values)]
+[start]→[chirp(inspect())]→[end]

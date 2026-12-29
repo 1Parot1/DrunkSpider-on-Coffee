@@ -1,0 +1,17 @@
+{
+  "id": "cli-double-dash-source",
+  "command": ["run"],
+  "source": null,
+  "args": [
+    "--",
+    "--help"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

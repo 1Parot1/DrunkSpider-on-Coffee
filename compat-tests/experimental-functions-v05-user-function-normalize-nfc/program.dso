@@ -1,0 +1,4 @@
+[☕ = 0]
+function normalizeText(text) returns
+[function start]→[return normalizeNFC(text)]
+[start]→[chirp(normalizeText("e\u{301}"))]→[end]

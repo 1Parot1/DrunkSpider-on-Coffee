@@ -1,0 +1,4 @@
+[☕ = 0]
+function copy_slice(items) returns
+[function start]→[copied = copyList(items)]→[push(copied[0], "inside")]→[push(copied, "outside")]→[return copied[0:2]]
+[start]→[nested = [["shared"], "tail"]]→[result = copy_slice(nested)]→[chirp(nested)]→[chirp(length(result))]→[chirp(result[0])]→[chirp(result[1])]→[end]

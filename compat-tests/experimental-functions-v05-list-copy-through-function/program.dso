@@ -1,0 +1,4 @@
+[☕ = 0]
+function copy_items(items) returns
+[function start]→[copied = copyList(items)]→[push(copied[0], "inside")]→[push(copied, "outside")]→[return copied]
+[start]→[nested = [["shared"], "tail"]]→[result = copy_items(nested)]→[chirp(nested)]→[chirp(result)]→[end]

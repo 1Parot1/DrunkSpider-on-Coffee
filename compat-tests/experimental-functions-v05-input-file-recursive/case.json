@@ -1,0 +1,18 @@
+{
+  "id": "experimental-functions-v05-input-file-recursive",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file",
+    "../experimental-functions-v05-function-input-eof/stdin.txt"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

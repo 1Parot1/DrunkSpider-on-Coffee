@@ -4936,7 +4936,10 @@ class PrototypeTests(unittest.TestCase):
             missing = Path(directory) / "missing.txt"
             invalid = Path(directory) / "invalid.txt"
             invalid.write_bytes(b"\xff")
-            for food, code, message in ((missing, 2, "No such file"), (invalid, 1, "input failed")):
+            for food, code, message in (
+                (missing, 2, "No such file"),
+                (invalid, 2, "is not valid UTF-8 at byte 1"),
+            ):
                 with self.subTest(food=food):
                     result = subprocess.run(
                         [sys.executable, str(CLI), "run", str(path), "--experimental-functions", "--input-file", str(food)],
@@ -4946,8 +4949,8 @@ class PrototypeTests(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                     self.assertIn(message, result.stderr)
                     if food == invalid:
-                        self.assertIn("No input value was assigned", result.stderr)
-                        self.assertIn("line 6", result.stderr)
+                        self.assertNotIn("No input value was assigned", result.stderr)
+                        self.assertNotIn("line 6", result.stderr)
         result = subprocess.run(
             [sys.executable, str(CLI), "run", str(path)],
             capture_output=True, text=True, check=False, timeout=5,

@@ -1,0 +1,4 @@
+[☕ = 0]
+function target(value = length(chirp("not a value"))) returns
+[function start]→[return value]
+[start]→[answer = target(7)]→[chirp(answer)]→[end]

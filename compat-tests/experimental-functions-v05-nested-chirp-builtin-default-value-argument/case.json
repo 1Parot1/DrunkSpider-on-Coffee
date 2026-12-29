@@ -1,0 +1,15 @@
+{
+  "id": "experimental-functions-v05-nested-chirp-builtin-default-value-argument",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": ["line 2: unsupported or invalid builtin argument"]
+    }
+  }
+}

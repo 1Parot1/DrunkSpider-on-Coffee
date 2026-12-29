@@ -1,0 +1,4 @@
+[☕ = 0]
+function dormant()
+[function start]→[missing()]→[return]
+[start]→[chirp("must not run")]→[end]

@@ -1,0 +1,8 @@
+[☕ = 1]
+function pick(items) returns
+[function start]→[each item in items]─[true]→[return item]
+                 │
+                 [false]
+                 ↓
+                 [return 9]
+[start]→[web empty = []]→[web one = [8]]→[empty_result = pick(empty)]→[chirp(empty_result)]→[one_result = pick(one)]→[chirp(one_result)]→[end]

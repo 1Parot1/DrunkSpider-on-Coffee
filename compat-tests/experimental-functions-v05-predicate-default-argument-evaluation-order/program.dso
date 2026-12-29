@@ -1,0 +1,6 @@
+[☕ = 0]
+function take() returns
+[function start]→[return pop(queue)]
+function matchWord(value = containsText(take(), take())) returns
+[function start]→[return value]
+[start]→[web queue = ["coffee", "iced coffee"]]→[chirp(matchWord())]→[chirp(queue)]→[end]

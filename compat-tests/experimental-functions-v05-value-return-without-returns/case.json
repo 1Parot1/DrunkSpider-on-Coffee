@@ -1,0 +1,23 @@
+{
+  "id": "experimental-functions-v05-value-return-without-returns",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "experimental-function-error",
+          "line": 3,
+          "column": 18
+        }
+      ],
+      "contains": ["function log requires a return without a value"]
+    }
+  }
+}

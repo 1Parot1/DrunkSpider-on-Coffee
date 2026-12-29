@@ -1,0 +1,19 @@
+{
+  "id": "input-file-run-only",
+  "command": ["check"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file",
+    "../experimental-functions-v05-input-file-function/input.txt"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": ["--input-file is only available with run"]
+    }
+  }
+}

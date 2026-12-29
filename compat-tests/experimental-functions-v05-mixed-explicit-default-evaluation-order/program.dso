@@ -1,0 +1,6 @@
+[☕ = 0]
+function bump() returns
+[function start]→[web count = count + 1]→[return count]
+function combine(first, second = bump()) returns
+[function start]→[chirp(first)]→[chirp(second)]→[return first + second]
+[start]→[web count = 0]→[answer = combine(bump())]→[chirp(answer)]→[chirp(count)]→[end]

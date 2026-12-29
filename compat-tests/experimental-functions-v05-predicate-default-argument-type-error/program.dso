@@ -1,0 +1,6 @@
+[☕ = 0]
+function notText() returns
+[function start]→[chirp("predicate argument")]→[return true]
+function target(value = containsText("coffee", notText())) returns
+[function start]→[chirp("function body")]→[return value]
+[start]→[answer = target()]→[chirp("after call")]→[end]

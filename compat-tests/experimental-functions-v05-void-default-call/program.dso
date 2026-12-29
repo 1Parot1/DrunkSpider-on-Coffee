@@ -1,0 +1,6 @@
+[☕ = 0]
+function notify()
+[function start]→[chirp("ran")]→[end]
+function target(value = notify()) returns
+[function start]→[return value]
+[start]→[answer = target(7)]→[chirp(answer)]→[end]

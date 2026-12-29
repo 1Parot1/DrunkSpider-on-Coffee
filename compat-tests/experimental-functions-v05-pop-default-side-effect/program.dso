@@ -1,0 +1,4 @@
+[☕ = 0]
+function take(value = pop(items)) returns
+[function start]→[return value]
+[start]→[web items = ["first", "second"]]→[manual = take("manual")]→[removed = take()]→[chirp(manual)]→[chirp(removed)]→[chirp(items)]→[end]

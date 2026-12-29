@@ -1,0 +1,4 @@
+[☕ = 0]
+function choose(value = value) returns
+[function start]→[return value]
+[start]→[chirp("must not run")]→[end]

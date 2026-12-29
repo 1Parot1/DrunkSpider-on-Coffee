@@ -3587,7 +3587,44 @@ def show_spidercam(
         ) from error
 
 
-def wait_for_spidercam(step_input: TextIO, observation: TextIO) -> None:
+class Utf8LineReader:
+    def __init__(
+        self, stream: io.BufferedIOBase, *, carriage_returns: bool = True,
+    ) -> None:
+        self._stream = stream
+        self._pending_byte: int | None = None
+        self._carriage_returns = carriage_returns
+
+    def readline(self) -> str:
+        line = bytearray()
+        terminated = False
+        while True:
+            if self._pending_byte is None:
+                chunk = self._stream.read(1)
+                if not chunk:
+                    break
+                byte = chunk[0]
+            else:
+                byte = self._pending_byte
+                self._pending_byte = None
+            if byte == 10:
+                terminated = True
+                break
+            if byte == 13 and self._carriage_returns:
+                chunk = self._stream.read(1)
+                if chunk and chunk[0] != 10:
+                    self._pending_byte = chunk[0]
+                terminated = True
+                break
+            line.append(byte)
+        if not line and not terminated:
+            return ""
+        return line.decode("utf-8") + ("\n" if terminated else "")
+
+
+def wait_for_spidercam(
+    step_input: TextIO | Utf8LineReader, observation: TextIO,
+) -> None:
     while True:
         try:
             print("[SpiderCam] Enter: next box; q: stop", file=observation, flush=True)
@@ -3601,12 +3638,20 @@ def wait_for_spidercam(step_input: TextIO, observation: TextIO) -> None:
                 raise ExecutionInterrupted("SpiderCam interrupted by user")
             print("[SpiderCam] Unknown command; press Enter or type q.", file=observation, flush=True)
         except (OSError, UnicodeError) as error:
-            raise RuntimeError_(f"SpiderCam control I/O failed: {error}") from error
+            error_message = (
+                "stream did not contain valid UTF-8"
+                if isinstance(error, UnicodeDecodeError)
+                else str(error)
+            )
+            raise RuntimeError_(
+                f"SpiderCam control I/O failed: {error_message}"
+            ) from error
 
 
 def execute(
     program: Program, output: TextIO, *, observation: TextIO | None = None,
-    step_input: TextIO | None = None, input_stream: TextIO | None = None,
+    step_input: TextIO | Utf8LineReader | None = None,
+    input_stream: TextIO | Utf8LineReader | None = None,
 ) -> int:
     if step_input is not None and observation is None:
         raise ValueError("SpiderCam stepping requires an observation stream")
@@ -4049,16 +4094,18 @@ def execute(
     def string_value(value: RuntimeValue, message: str) -> str:
         if isinstance(value, str):
             return value
+        position = default_position if default_position is not None else execution_map.positions[current]
         raise RuntimeError_(message, diagnostic=Diagnostic(
-            *execution_map.positions[current], message,
+            *position, message,
             "Use toString in a separate box to convert numbers or booleans explicitly.",
         ))
 
     def list_value(value: RuntimeValue, message: str) -> list[RuntimeValue]:
         if isinstance(value, list):
             return value
+        position = default_position if default_position is not None else execution_map.positions[current]
         raise RuntimeError_(message, diagnostic=Diagnostic(
-            *execution_map.positions[current], message,
+            *position, message,
             "Provide a list value, such as the result of split.",
         ))
 
@@ -5027,7 +5074,11 @@ def execute(
                 ) if instruction.value else None
             clear_execution_scope()
             execution_map, current, parameters, local_values, function_name, caller = call_stack.pop()
-            local_names = execution_map.local_names
+            local_names = (
+                frozenset()
+                if caller.kind in ("default_call", "default_expression")
+                else execution_map.local_names
+            )
             if caller.pending_function_calls:
                 resume_function_call(caller, returned)
                 continue
@@ -5313,7 +5364,12 @@ def execute(
             try:
                 line = "" if input_ended else input_stream.readline()
             except (OSError, UnicodeError) as error:
-                message = f"input failed: {error}"
+                error_message = (
+                    f"input is not valid UTF-8 at byte {error.start + 1}"
+                    if isinstance(error, UnicodeDecodeError)
+                    else str(error)
+                )
+                message = f"input failed: {error_message}"
                 raise RuntimeError_(message, diagnostic=Diagnostic(
                     *execution_map.positions[current], message, hint,
                 )) from error
@@ -5525,6 +5581,13 @@ def main(argv: list[str] | None = None) -> int:
     if help_requested:
         parser.print_help()
         return 0
+    for index, argument in enumerate(option_arguments):
+        if argument == "--input-file=" or (
+            argument == "--input-file"
+            and index + 1 < len(option_arguments)
+            and option_arguments[index + 1] == ""
+        ):
+            parser.error("--input-file requires a non-empty path")
     args = parser.parse_args(arguments)
     if args.spidercam > 1:
         parser.error("--spidercam may only be specified once")
@@ -5595,15 +5658,36 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return 1
             return 0
+        standard_input: TextIO | Utf8LineReader = sys.stdin
+        stdin_buffer = getattr(sys.stdin, "buffer", None)
+        if isinstance(stdin_buffer, io.BufferedIOBase):
+            standard_input = Utf8LineReader(
+                stdin_buffer, carriage_returns=not args.spidercam_step,
+            )
+        input_file_bytes = None
+        if args.input_file:
+            input_file_bytes = args.input_file[0].read_bytes()
+            try:
+                input_file_bytes.decode("utf-8")
+            except UnicodeDecodeError as error:
+                message = (
+                    f"input file {safe_display(str(args.input_file[0]))} "
+                    f"is not valid UTF-8 at byte {error.start + 1}"
+                )
+                if not report_error(message, sys.stderr):
+                    return 1
+                return 2
         with ExitStack() as stack:
             input_stream = (
-                stack.enter_context(args.input_file[0].open("r", encoding="utf-8", newline=None))
-                if args.input_file else sys.stdin
+                stack.enter_context(io.TextIOWrapper(
+                    io.BytesIO(input_file_bytes), encoding="utf-8", newline=None,
+                ))
+                if input_file_bytes is not None else standard_input
             )
             execute(
                 program, sys.stdout,
                 observation=sys.stderr if args.spidercam or args.spidercam_step else None,
-                step_input=sys.stdin if args.spidercam_step else None,
+                step_input=standard_input if args.spidercam_step else None,
                 input_stream=input_stream,
             )
     except CompileError as error:

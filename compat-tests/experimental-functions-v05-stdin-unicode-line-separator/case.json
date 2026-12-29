@@ -1,0 +1,17 @@
+{
+  "id": "experimental-functions-v05-stdin-unicode-line-separator",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": "stdin.bin",
+  "expected": {
+    "exit_code": 0,
+    "stdout": {
+      "mode": "contains",
+      "items": ["line\u000b\u000c\u001c\u001d\u001e\u0085\u2028\u2029tail\n", "1\n"]
+    },
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

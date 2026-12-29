@@ -1,0 +1,8 @@
+[☕ = 0]
+// function before_declaration() returns
+function actual() returns
+[function start]→[return 9]
+// function before_main() returns
+
+[start]→[chirp(actual())]→[end]
+// function after_main() returns

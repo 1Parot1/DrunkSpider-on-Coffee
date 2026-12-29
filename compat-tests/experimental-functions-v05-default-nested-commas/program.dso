@@ -1,0 +1,6 @@
+[☕ = 0]
+function add(left, right) returns
+[function start]→[return left + right]
+function display(value = add(1, 2), label = "a,b") returns
+[function start]→[chirp(label)]→[return value]
+[start]→[chirp(display())]→[end]

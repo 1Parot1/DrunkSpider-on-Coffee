@@ -1,0 +1,6 @@
+[☕ = 0]
+function probe() returns
+[function start]→[return 11]
+function Probe() returns
+[function start]→[return 22]
+[start]→[chirp(probe())]→[chirp(Probe())]→[end]

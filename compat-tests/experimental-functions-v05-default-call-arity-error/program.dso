@@ -1,0 +1,6 @@
+[☕ = 0]
+function supply(value) returns
+[function start]→[return value]
+function target(result = supply()) returns
+[function start]→[return result]
+[start]→[answer = target(7)]→[chirp(answer)]→[end]

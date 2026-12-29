@@ -1,0 +1,23 @@
+{
+  "id": "experimental-functions-v05-list-index-error",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 1,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "experimental-index-slice-error",
+          "line": 2,
+          "column": 23
+        }
+      ],
+      "contains": ["list index out of range"]
+    }
+  }
+}

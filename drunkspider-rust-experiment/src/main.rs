@@ -31,6 +31,29 @@ pub(crate) struct FunctionParameter {
     default_position: Option<(usize, usize)>,
 }
 
+struct FunctionDeclarationError {
+    message: String,
+    position: Option<(usize, usize)>,
+}
+
+impl From<String> for FunctionDeclarationError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            position: None,
+        }
+    }
+}
+
+impl From<&str> for FunctionDeclarationError {
+    fn from(message: &str) -> Self {
+        Self {
+            message: message.to_owned(),
+            position: None,
+        }
+    }
+}
+
 fn trim_unicode_white_space(value: &str) -> String {
     value
         .trim_matches(|ch| {
@@ -1055,17 +1078,33 @@ fn compile_with_options(
                 unreachable!("function declarations were rejected above");
             }
             if main_content_started {
-                return Err(CompileError::Source(format!(
-                    "line {}: function definitions must precede the main execution map",
-                    index + 2
-                )));
+                return Err(CompileError::Map(map::MapError::Connections(vec![
+                    map::Diagnostic {
+                        row: index + 2,
+                        column: 1,
+                        message: "function definitions must precede the main execution map".into(),
+                        hint: std::borrow::Cow::Borrowed(""),
+                    },
+                ])));
             }
             if let Some(function) = current_function.take() {
                 function_sources.push(function);
             }
             let (name, parameters, returns) =
-                parse_function_declaration(line, index + 2).map_err(|message| {
-                    CompileError::Source(format!("line {}: {message}", index + 2))
+                parse_function_declaration(line, index + 2).map_err(|error| {
+                    match error.position {
+                        Some((row, column)) => {
+                            CompileError::Map(map::MapError::Connections(vec![map::Diagnostic {
+                                row,
+                                column,
+                                message: error.message,
+                                hint: std::borrow::Cow::Borrowed(""),
+                            }]))
+                        }
+                        None => {
+                            CompileError::Source(format!("line {}: {}", index + 2, error.message))
+                        }
+                    }
                 })?;
             if function_sources.iter().any(|function| function.0 == name)
                 || current_function
@@ -1123,9 +1162,14 @@ fn compile_with_options(
         if body.iter().all(|line| {
             line.trim_matches(' ').is_empty() || line.trim_start_matches(' ').starts_with("//")
         }) {
-            return Err(CompileError::Source(format!(
-                "missing execution map for function {name}"
-            )));
+            return Err(CompileError::Map(map::MapError::Connections(vec![
+                map::Diagnostic {
+                    row: row_offset + 1,
+                    column: 1,
+                    message: format!("missing execution map for function {name}"),
+                    hint: std::borrow::Cow::Borrowed(""),
+                },
+            ])));
         }
         let warning_start = warnings.len();
         let mut function_program = map::compile_function_map(&body, warnings, display_segments)
@@ -1153,10 +1197,14 @@ fn compile_with_options(
                 _ => None,
             };
             if let Some(message) = invalid_return {
-                return Err(CompileError::Source(format!(
-                    "line {}: {message}",
-                    node.row as usize + 2
-                )));
+                return Err(CompileError::Map(map::MapError::Connections(vec![
+                    map::Diagnostic {
+                        row: node.row as usize + 2,
+                        column: node.left as usize + 1,
+                        message,
+                        hint: std::borrow::Cow::Borrowed(""),
+                    },
+                ])));
             }
         }
         function_program.caffeine = caffeine;
@@ -1179,7 +1227,7 @@ fn compile_with_options(
 fn parse_function_declaration(
     line: &str,
     row: usize,
-) -> Result<(String, Vec<FunctionParameter>, bool), String> {
+) -> Result<(String, Vec<FunctionParameter>, bool), FunctionDeclarationError> {
     let declaration = line.trim_matches(' ');
     let declaration = declaration
         .strip_prefix("function ")
@@ -1190,8 +1238,18 @@ fn parse_function_declaration(
     let close = declaration
         .rfind(')')
         .ok_or("expected function name(parameters) with optional returns".to_owned())?;
-    let name = declaration[..open].trim_matches(' ');
-    let suffix = declaration[close + 1..].trim_matches(' ');
+    let name_source = &declaration[..open];
+    let name = name_source.trim_matches(' ');
+    let suffix_source = &declaration[close + 1..];
+    let suffix = suffix_source.trim_matches(' ');
+    if name_source.trim_end_matches(' ') != name_source
+        || (suffix == "returns" && !suffix_source.starts_with(' '))
+    {
+        return Err(FunctionDeclarationError {
+            message: "expected function name(parameters) with optional returns".into(),
+            position: Some((row, 1)),
+        });
+    }
     if !is_identifier(name) || !matches!(suffix, "" | "returns") || close < open {
         return Err("expected function name(parameters) with optional returns".into());
     }
@@ -1207,6 +1265,15 @@ fn parse_function_declaration(
     if !arguments.trim_matches(' ').is_empty() {
         let declarations =
             split_expression_terms(arguments, ',')?.unwrap_or_else(|| vec![arguments]);
+        if declarations
+            .iter()
+            .any(|declaration| declaration.trim_matches(' ').is_empty())
+        {
+            return Err(FunctionDeclarationError {
+                message: "invalid or reserved function or parameter name; expected a supported default expression".into(),
+                position: Some((row, 1)),
+            });
+        }
         for declaration in declarations {
             let (parameter, default, default_position) = match declaration.split_once('=') {
                 Some((parameter, default)) => {
@@ -1221,8 +1288,15 @@ fn parse_function_declaration(
                         .count()
                         + 1;
                     let default =
-                        parse_default_expression(default.trim_matches(' ')).map_err(|_| {
-                            "function defaults must be supported expressions".to_owned()
+                        parse_default_expression(default.trim_matches(' ')).map_err(|error| {
+                            if error
+                                .split_once(" expects exactly ")
+                                .map_or(false, |(name, _)| is_value_builtin_name(name))
+                            {
+                                error
+                            } else {
+                                "function defaults must be supported expressions".to_owned()
+                            }
                         })?;
                     (
                         parameter.trim_matches(' '),
@@ -1232,7 +1306,10 @@ fn parse_function_declaration(
                 }
                 None => {
                     if saw_default {
-                        return Err("required parameters cannot follow default parameters".into());
+                        return Err(FunctionDeclarationError {
+                            message: "default parameters must follow required parameters".into(),
+                            position: Some((row, 1)),
+                        });
                     }
                     (declaration.trim_matches(' '), None, None)
                 }
@@ -1247,7 +1324,10 @@ fn parse_function_declaration(
                 .iter()
                 .any(|existing: &FunctionParameter| existing.name == parameter)
             {
-                return Err("duplicate function parameter".into());
+                return Err(FunctionDeclarationError {
+                    message: "duplicate function parameter".into(),
+                    position: Some((row, 1)),
+                });
             }
             parameters.push(FunctionParameter {
                 name: parameter.to_owned(),
@@ -1264,15 +1344,15 @@ fn parse_function_declaration(
         for (reference_index, referenced_parameter) in parameters.iter().enumerate() {
             if default_expression_references(default, &referenced_parameter.name) {
                 if reference_index >= index {
-                    return Err(format!(
-                        "default value of parameter {} cannot reference current or later parameter: {}",
-                        parameter.name, referenced_parameter.name
-                    ));
+                    return Err(FunctionDeclarationError {
+                        message: format!(
+                            "default value of parameter {} cannot reference current or later parameter: {}",
+                            parameter.name, referenced_parameter.name
+                        ),
+                        position: parameter.default_position,
+                    });
                 }
             }
-        }
-        if !default_expression_uses_only_parameters(default, &parameters[..index]) {
-            return Err("function defaults may reference only earlier parameters".into());
         }
     }
     Ok((name.to_owned(), parameters, suffix == "returns"))
@@ -1501,74 +1581,6 @@ fn expression_references_parameter(expression: &Expression, name: &str) -> bool 
     }
 }
 
-fn expression_uses_only_parameters(
-    expression: &Expression,
-    parameters: &[FunctionParameter],
-) -> bool {
-    match expression {
-        Expression::Value(
-            Value::Integer(_) | Value::String(_) | Value::Boolean(_) | Value::Shared(_),
-        ) => true,
-        Expression::Value(Value::Variable(name)) => {
-            parameters.iter().any(|parameter| parameter.name == *name)
-        }
-        Expression::FunctionCall(_, expressions)
-        | Expression::Add(expressions)
-        | Expression::List(expressions) => expressions
-            .iter()
-            .all(|expression| expression_uses_only_parameters(expression, parameters)),
-        Expression::Length(value)
-        | Expression::Trim(value)
-        | Expression::ToString(value)
-        | Expression::ToUpper(value)
-        | Expression::ToLower(value)
-        | Expression::NormalizeNfc(value)
-        | Expression::ToNumber(value)
-        | Expression::CanConvertToNumber(value)
-        | Expression::Sort(value)
-        | Expression::SortDescending(value)
-        | Expression::CopyList(value)
-        | Expression::Pop(value)
-        | Expression::Shift(value)
-        | Expression::Reverse(value)
-        | Expression::Clear(value) => expression_uses_only_parameters(value, parameters),
-        Expression::Split(first, second)
-        | Expression::Join(first, second)
-        | Expression::Index(first, second)
-        | Expression::Push(first, second)
-        | Expression::Unshift(first, second)
-        | Expression::RemoveValue(first, second)
-        | Expression::RemoveAt(first, second)
-        | Expression::Find(first, second)
-        | Expression::FindLast(first, second)
-        | Expression::Contains(first, second) => {
-            expression_uses_only_parameters(first, parameters)
-                && expression_uses_only_parameters(second, parameters)
-        }
-        Expression::Slice(value, start, end) => {
-            expression_uses_only_parameters(value, parameters)
-                && start
-                    .as_deref()
-                    .is_none_or(|start| expression_uses_only_parameters(start, parameters))
-                && end
-                    .as_deref()
-                    .is_none_or(|end| expression_uses_only_parameters(end, parameters))
-        }
-        Expression::Replace(first, second, third)
-        | Expression::Substring(first, second, third)
-        | Expression::SetIndex(first, second, third)
-        | Expression::Insert(first, second, third) => {
-            expression_uses_only_parameters(first, parameters)
-                && expression_uses_only_parameters(second, parameters)
-                && expression_uses_only_parameters(third, parameters)
-        }
-        Expression::TextPredicate(_, first, second) | Expression::TextSearch(_, first, second) => {
-            expression_uses_only_parameters(first, parameters)
-                && expression_uses_only_parameters(second, parameters)
-        }
-    }
-}
-
 fn default_expression_references(expression: &DefaultExpression, name: &str) -> bool {
     match expression {
         DefaultExpression::Value(DefaultValue::Parameter(parameter)) => parameter == name,
@@ -1580,32 +1592,6 @@ fn default_expression_references(expression: &DefaultExpression, name: &str) -> 
         DefaultExpression::Add(expressions) => expressions
             .iter()
             .any(|expression| default_expression_references(expression, name)),
-    }
-}
-
-fn default_expression_uses_only_parameters(
-    expression: &DefaultExpression,
-    parameters: &[FunctionParameter],
-) -> bool {
-    match expression {
-        DefaultExpression::Value(
-            DefaultValue::Integer(_)
-            | DefaultValue::String(_)
-            | DefaultValue::Boolean(_)
-            | DefaultValue::Shared(_),
-        ) => true,
-        DefaultExpression::Value(DefaultValue::Parameter(name)) => {
-            parameters.iter().any(|parameter| parameter.name == *name)
-        }
-        DefaultExpression::Builtin(expression) => {
-            expression_uses_only_parameters(expression, parameters)
-        }
-        DefaultExpression::FunctionCall(expression) => {
-            expression_uses_only_parameters(expression, parameters)
-        }
-        DefaultExpression::Add(expressions) => expressions
-            .iter()
-            .all(|expression| default_expression_uses_only_parameters(expression, parameters)),
     }
 }
 
@@ -1731,6 +1717,78 @@ fn collect_expression_function_calls<'a>(
     }
 }
 
+fn contains_void_builtin_call_in_value_argument(expression: &Expression) -> bool {
+    fn visit(expression: &Expression, in_builtin_argument: bool) -> bool {
+        match expression {
+            Expression::FunctionCall(name, arguments) => {
+                (in_builtin_argument
+                    && is_reserved_function_name(name)
+                    && !is_value_builtin_name(name))
+                    || arguments.iter().any(|argument| visit(argument, false))
+            }
+            Expression::Add(expressions) | Expression::List(expressions) => expressions
+                .iter()
+                .any(|expression| visit(expression, in_builtin_argument)),
+            Expression::Length(value)
+            | Expression::Trim(value)
+            | Expression::ToString(value)
+            | Expression::NormalizeNfc(value)
+            | Expression::ToNumber(value)
+            | Expression::CanConvertToNumber(value)
+            | Expression::ToUpper(value)
+            | Expression::ToLower(value)
+            | Expression::CopyList(value)
+            | Expression::Pop(value)
+            | Expression::Shift(value) => visit(value, true),
+            Expression::Split(first, second)
+            | Expression::Join(first, second)
+            | Expression::RemoveAt(first, second)
+            | Expression::Find(first, second)
+            | Expression::FindLast(first, second)
+            | Expression::Contains(first, second)
+            | Expression::TextPredicate(_, first, second)
+            | Expression::TextSearch(_, first, second) => visit(first, true) || visit(second, true),
+            Expression::Replace(first, second, third)
+            | Expression::Substring(first, second, third) => {
+                visit(first, true) || visit(second, true) || visit(third, true)
+            }
+            Expression::Index(first, second) => {
+                visit(first, in_builtin_argument) || visit(second, in_builtin_argument)
+            }
+            Expression::Slice(value, start, end) => {
+                visit(value, in_builtin_argument)
+                    || start
+                        .as_deref()
+                        .is_some_and(|expression| visit(expression, in_builtin_argument))
+                    || end
+                        .as_deref()
+                        .is_some_and(|expression| visit(expression, in_builtin_argument))
+            }
+            Expression::SetIndex(first, second, third)
+            | Expression::Insert(first, second, third) => {
+                in_builtin_argument
+                    || visit(first, in_builtin_argument)
+                    || visit(second, in_builtin_argument)
+                    || visit(third, in_builtin_argument)
+            }
+            Expression::Push(first, second)
+            | Expression::Unshift(first, second)
+            | Expression::RemoveValue(first, second) => {
+                in_builtin_argument
+                    || visit(first, in_builtin_argument)
+                    || visit(second, in_builtin_argument)
+            }
+            Expression::Sort(value)
+            | Expression::SortDescending(value)
+            | Expression::Reverse(value)
+            | Expression::Clear(value) => in_builtin_argument || visit(value, in_builtin_argument),
+            Expression::Value(_) => false,
+        }
+    }
+
+    visit(expression, false)
+}
+
 fn expression_contains_function_call(expression: &Expression) -> bool {
     let mut calls = Vec::new();
     collect_expression_function_calls(expression, &mut calls);
@@ -1754,14 +1812,17 @@ fn collect_for_value_function_calls<'a>(
 fn validate_function_call(
     program: &map::Program,
     row: usize,
+    column: usize,
     name: &str,
     arguments: &[Expression],
     requires_return: bool,
 ) -> Result<(), CompileError> {
     let Some(function) = program.functions.get(name) else {
-        return Err(CompileError::Source(format!(
-            "line {row}: undefined function: {name}"
-        )));
+        return Err(function_call_error(
+            row,
+            column,
+            format!("undefined function: {name}"),
+        ));
     };
     let required = function
         .parameters
@@ -1774,17 +1835,32 @@ fn validate_function_call(
         } else {
             format!("{required} to {}", function.parameters.len())
         };
-        return Err(CompileError::Source(format!(
-            "line {row}: function {name} expects {expected} argument(s), got {}",
-            arguments.len()
-        )));
+        return Err(function_call_error(
+            row,
+            column,
+            format!(
+                "function {name} expects {expected} arguments; got {}",
+                arguments.len()
+            ),
+        ));
     }
     if requires_return && !function.returns {
-        return Err(CompileError::Source(format!(
-            "line {row}: function {name} does not return a value"
-        )));
+        return Err(function_call_error(
+            row,
+            column,
+            format!("function {name} does not return a value"),
+        ));
     }
     Ok(())
+}
+
+fn function_call_error(row: usize, column: usize, message: String) -> CompileError {
+    CompileError::Map(map::MapError::Connections(vec![map::Diagnostic {
+        row,
+        column,
+        message,
+        hint: "".into(),
+    }]))
 }
 
 fn validate_function_calls(program: &map::Program) -> Result<(), CompileError> {
@@ -1853,6 +1929,7 @@ fn validate_function_calls(program: &map::Program) -> Result<(), CompileError> {
                 validate_function_call(
                     program,
                     node.row as usize + 2,
+                    node.left as usize + 1,
                     name,
                     arguments,
                     requires_return,
@@ -1871,12 +1948,26 @@ fn validate_function_calls(program: &map::Program) -> Result<(), CompileError> {
             };
             let mut calls = Vec::new();
             collect_expression_function_calls(expression, &mut calls);
-            let row = parameter
+            let (row, column) = parameter
                 .default_position
-                .expect("default expressions have source positions")
-                .0;
+                .expect("default expressions have source positions");
+            if calls
+                .iter()
+                .any(|(name, _, _)| is_reserved_function_name(name))
+            {
+                if contains_void_builtin_call_in_value_argument(expression) {
+                    return Err(CompileError::Source(format!(
+                        "line {row}: unsupported or invalid builtin argument"
+                    )));
+                }
+                return Err(function_call_error(
+                    row,
+                    column,
+                    "invalid or reserved function or parameter name; expected a supported default expression: unsupported or invalid expression".into(),
+                ));
+            }
             for (name, arguments, requires_return) in calls {
-                validate_function_call(program, row, name, arguments, requires_return)?;
+                validate_function_call(program, row, column, name, arguments, requires_return)?;
             }
         }
     }
@@ -2957,9 +3048,11 @@ fn build_value_builtin_expression(
         _ => 1,
     };
     if arguments.len() != expected_arity {
-        return Err(format!(
-            "{name} expects exactly {expected_arity} supported argument(s)"
-        ));
+        let expected = match expected_arity {
+            1 => "one supported argument".to_owned(),
+            count => format!("{count} supported arguments"),
+        };
+        return Err(format!("{name} expects exactly {expected}"));
     }
     let mut arguments = arguments.into_iter();
     let expression = match name.as_str() {
@@ -3594,6 +3687,7 @@ enum ValueError {
     CaseConversionRequiresString(&'static str),
     TrimRequiresString,
     NormalizeNfcRequiresString,
+    FunctionCallDepthExceeded,
     ReplaceRequiresStrings,
     ReplaceOldMustNotBeEmpty,
     SubstringRequiresString,
@@ -4322,6 +4416,9 @@ fn evaluate_function_argument_expression(
                 no_source_context,
                 depth,
             )?;
+            if depth >= MAX_FUNCTION_CALL_DEPTH {
+                return Err(ValueError::FunctionCallDepthExceeded);
+            }
             execute_function(
                 program,
                 name,
@@ -4688,6 +4785,7 @@ fn resolve_default_value(
         DefaultValue::Boolean(value) => Ok(RuntimeValue::Boolean(*value)),
         DefaultValue::Parameter(name) => parameters
             .get(name)
+            .or_else(|| globals.get(name))
             .cloned()
             .ok_or_else(|| ValueError::Undefined(name.clone())),
         DefaultValue::Shared(name) => globals
@@ -4695,6 +4793,15 @@ fn resolve_default_value(
             .cloned()
             .ok_or_else(|| ValueError::Undefined(name.clone())),
     }
+}
+
+fn default_scope(
+    parameters: &HashMap<String, RuntimeValue>,
+    globals: &HashMap<String, RuntimeValue>,
+) -> HashMap<String, RuntimeValue> {
+    let mut variables = globals.clone();
+    variables.extend(parameters.clone());
+    variables
 }
 
 fn evaluate_default_expression(
@@ -4713,21 +4820,25 @@ fn evaluate_default_expression(
     match expression {
         DefaultExpression::Value(value) => resolve_default_value(value, parameters, globals),
         DefaultExpression::Builtin(expression) => {
-            evaluate_expression_with_globals(expression, parameters, globals)
+            let variables = default_scope(parameters, globals);
+            evaluate_expression_with_globals(expression, &variables, globals)
         }
-        DefaultExpression::FunctionCall(expression) => evaluate_function_argument_expression(
-            expression,
-            program,
-            parameters,
-            globals,
-            caffeine,
-            stdout,
-            input,
-            camera,
-            path,
-            no_source_context,
-            depth,
-        ),
+        DefaultExpression::FunctionCall(expression) => {
+            let variables = default_scope(parameters, globals);
+            evaluate_function_argument_expression(
+                expression,
+                program,
+                &variables,
+                globals,
+                caffeine,
+                stdout,
+                input,
+                camera,
+                path,
+                no_source_context,
+                depth,
+            )
+        }
         DefaultExpression::Add(expressions) => {
             let mut expressions = expressions.iter();
             let mut total = evaluate_default_expression(
@@ -4893,6 +5004,9 @@ fn evaluate_condition_with_functions(
                 no_source_context,
                 depth,
             )?;
+            if depth >= MAX_FUNCTION_CALL_DEPTH {
+                return Err(ValueError::FunctionCallDepthExceeded);
+            }
             let value = execute_function(
                 program,
                 name,
@@ -5051,6 +5165,9 @@ fn evaluate_comparison_operand_with_functions(
                 no_source_context,
                 depth,
             )?;
+            if depth >= MAX_FUNCTION_CALL_DEPTH {
+                return Err(ValueError::FunctionCallDepthExceeded);
+            }
             execute_function(
                 program,
                 name,
@@ -5161,6 +5278,9 @@ fn evaluate_return_value(
                 no_source_context,
                 depth,
             )?;
+            if depth >= MAX_FUNCTION_CALL_DEPTH {
+                return Err(ValueError::FunctionCallDepthExceeded);
+            }
             execute_function(
                 program,
                 name,
@@ -5426,7 +5546,11 @@ fn render_map_inner(
             .functions
             .get(name)
             .expect("function order is valid");
-        writeln!(stdout, "Function map: {name}")?;
+        writeln!(
+            stdout,
+            "Function {} (source code-point columns):",
+            safe_display(name)
+        )?;
         render_map_inner(&function.program, warnings, stdout, false)?;
     }
     Ok(())
@@ -5571,13 +5695,21 @@ fn run() -> Result<(), CliError> {
     let mut command = None;
     let mut options_finished = false;
     let mut path = None;
+    let mut unrecognized_arguments = Vec::new();
     let mut strict = false;
+    let mut strict_duplicated = false;
     let mut spidercam = false;
+    let mut spidercam_duplicated = false;
     let mut spidercam_step = false;
+    let mut spidercam_step_duplicated = false;
     let mut no_source_context = false;
+    let mut no_source_context_duplicated = false;
     let mut coordinate_mode = None;
+    let mut coordinate_mode_duplicated = false;
     let mut experimental_functions = false;
+    let mut experimental_functions_duplicated = false;
     let mut input_file: Option<OsString> = None;
+    let mut input_file_duplicated = false;
     let mut arguments = arguments.into_iter().peekable();
     while let Some(argument) = arguments.next() {
         if !options_finished && argument == "--" {
@@ -5593,9 +5725,7 @@ fn run() -> Result<(), CliError> {
             return Err((2, "--version must be specified alone".into()).into());
         }
         if option == Some(CliOption::CoordinateMode) {
-            if coordinate_mode.is_some() {
-                return Err((2, "--coordinate-mode may only be specified once".into()).into());
-            }
+            let duplicate = coordinate_mode.is_some();
             let bytes = argument.as_encoded_bytes();
             let value = if let Some(equal) = bytes.iter().position(|byte| *byte == b'=') {
                 bytes[equal + 1..].to_vec()
@@ -5609,7 +5739,7 @@ fn run() -> Result<(), CliError> {
             if value.is_empty() {
                 return Err((2, "--coordinate-mode requires a value".into()).into());
             }
-            coordinate_mode = Some(match value.as_slice() {
+            let value = match value.as_slice() {
                 b"legacy" => false,
                 b"display" => true,
                 _ => {
@@ -5619,11 +5749,15 @@ fn run() -> Result<(), CliError> {
                     )
                         .into());
                 }
-            });
-        } else if option == Some(CliOption::InputFile) {
-            if input_file.is_some() {
-                return Err((2, "--input-file may only be specified once".into()).into());
+            };
+            if duplicate {
+                coordinate_mode_duplicated = true;
+            } else {
+                coordinate_mode = Some(value);
             }
+        } else if option == Some(CliOption::InputFile) {
+            let duplicate = input_file.is_some();
+            input_file_duplicated |= duplicate;
             let bytes = argument.as_encoded_bytes();
             let value = if let Some(equal) = bytes.iter().position(|byte| *byte == b'=') {
                 let path_bytes = &bytes[equal + 1..];
@@ -5645,45 +5779,29 @@ fn run() -> Result<(), CliError> {
             } else {
                 arguments
                     .next()
-                    .filter(|value| !value.is_empty())
+                    .filter(|value| !value.is_empty() && !looks_like_cli_option(value))
                     .ok_or((2, "--input-file requires a non-empty path".into()))?
             };
-            input_file = Some(value);
-        } else if option == Some(CliOption::Strict) {
-            if strict {
-                return Err((2, "--strict-unreachable may only be specified once".into()).into());
+            if !duplicate {
+                input_file = Some(value);
             }
+        } else if option == Some(CliOption::Strict) {
+            strict_duplicated |= strict;
             strict = true;
         } else if option == Some(CliOption::NoSourceContext) {
-            if no_source_context {
-                return Err((2, "--no-source-context may only be specified once".into()).into());
-            }
+            no_source_context_duplicated |= no_source_context;
             no_source_context = true;
         } else if option == Some(CliOption::SpiderCam) {
-            if spidercam {
-                return Err((2, "--spidercam may only be specified once".into()).into());
-            }
+            spidercam_duplicated |= spidercam;
             spidercam = true;
         } else if option == Some(CliOption::SpiderCamStep) {
-            if spidercam_step {
-                return Err((2, "--spidercam-step may only be specified once".into()).into());
-            }
+            spidercam_step_duplicated |= spidercam_step;
             spidercam_step = true;
         } else if option == Some(CliOption::ExperimentalFunctions) {
-            if experimental_functions {
-                return Err((
-                    2,
-                    "--experimental-functions may only be specified once".into(),
-                )
-                    .into());
-            }
+            experimental_functions_duplicated |= experimental_functions;
             experimental_functions = true;
         } else if !options_finished && looks_like_cli_option(&argument) {
-            return Err((
-                2,
-                format!("unrecognized option: {}", argument.to_string_lossy()),
-            )
-                .into());
+            unrecognized_arguments.push(argument);
         } else if command.is_none() {
             if argument != "run" && argument != "check" && argument != "map" {
                 return Err((
@@ -5699,12 +5817,7 @@ fn run() -> Result<(), CliError> {
         } else if path.is_none() {
             path = Some(argument);
         } else {
-            return Err((
-                2,
-                "usage: drunkspider-rust-experiment {run|check|map} FILE [--strict-unreachable]"
-                    .into(),
-            )
-                .into());
+            unrecognized_arguments.push(argument);
         }
     }
     let command = command.ok_or((
@@ -5715,6 +5828,39 @@ fn run() -> Result<(), CliError> {
         2,
         "usage: drunkspider-rust-experiment {run|check|map} FILE [--strict-unreachable]".into(),
     ))?;
+    if !unrecognized_arguments.is_empty() {
+        let arguments = unrecognized_arguments
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        return Err((2, format!("unrecognized arguments: {arguments}")).into());
+    }
+    if spidercam_duplicated {
+        return Err((2, "--spidercam may only be specified once".into()).into());
+    }
+    if spidercam_step_duplicated {
+        return Err((2, "--spidercam-step may only be specified once".into()).into());
+    }
+    if strict_duplicated {
+        return Err((2, "--strict-unreachable may only be specified once".into()).into());
+    }
+    if no_source_context_duplicated {
+        return Err((2, "--no-source-context may only be specified once".into()).into());
+    }
+    if coordinate_mode_duplicated {
+        return Err((2, "--coordinate-mode may only be specified once".into()).into());
+    }
+    if experimental_functions_duplicated {
+        return Err((
+            2,
+            "--experimental-functions may only be specified once".into(),
+        )
+            .into());
+    }
+    if input_file_duplicated {
+        return Err((2, "--input-file may only be specified once".into()).into());
+    }
     if command != "run" && (spidercam || spidercam_step) {
         return Err((
             2,
@@ -6078,6 +6224,22 @@ fn runtime_diagnostic(
     runtime_diagnostic_at(program, row, column, path, message, hint, no_source_context)
 }
 
+fn function_call_depth_diagnostic(
+    program: &map::Program,
+    node: &map::BoxNode,
+    path: &Path,
+    no_source_context: bool,
+) -> (u8, String) {
+    runtime_diagnostic(
+        program,
+        node,
+        path,
+        &format!("function call depth exceeds {MAX_FUNCTION_CALL_DEPTH}"),
+        "",
+        no_source_context,
+    )
+}
+
 fn runtime_diagnostic_at(
     program: &map::Program,
     row: usize,
@@ -6411,6 +6573,9 @@ fn undefined_diagnostic(
                 "Pass a string value or string expression to length.",
                 no_source_context,
             );
+        }
+        ValueError::FunctionCallDepthExceeded => {
+            return function_call_depth_diagnostic(program, node, path, no_source_context);
         }
         ValueError::CaseConversionRequiresString(name) => {
             let message = format!("{name} requires a string");
@@ -6930,6 +7095,15 @@ fn undefined_default_diagnostic(
             path,
             "length requires a string",
             "Pass a string parameter or string expression to length.",
+            no_source_context,
+        ),
+        ValueError::FunctionCallDepthExceeded => runtime_diagnostic_at(
+            program,
+            position.0,
+            position.1,
+            path,
+            &format!("function call depth exceeds {MAX_FUNCTION_CALL_DEPTH}"),
+            "",
             no_source_context,
         ),
         ValueError::CaseConversionRequiresString(name) => {
@@ -7629,7 +7803,12 @@ impl ProgramInput<'_> {
         }
         String::from_utf8(bytes)
             .map(Some)
-            .map_err(|error| format!("input is not valid UTF-8: {error}"))
+            .map_err(|error| {
+                format!(
+                    "input is not valid UTF-8 at byte {}",
+                    error.utf8_error().valid_up_to() + 1
+                )
+            })
     }
 }
 
@@ -8355,7 +8534,7 @@ fn execute_function(
         .ok_or((2, format!("undefined function: {name}")))?;
     if depth > MAX_FUNCTION_CALL_DEPTH {
         return Err((
-            2,
+            1,
             format!("function call depth exceeds {MAX_FUNCTION_CALL_DEPTH}"),
         ));
     }
@@ -8388,12 +8567,24 @@ fn execute_function(
                 depth,
             )
             .map_err(|error| {
+                let default_position = parameter
+                    .default_position
+                    .expect("default values have a source position");
+                let diagnostic_position =
+                    if matches!(
+                        parameter.default.as_ref(),
+                        Some(DefaultExpression::FunctionCall(_))
+                    ) && matches!(&error, ValueError::TextBuiltinRequiresStrings(_))
+                    {
+                        let node = &execution_map.nodes[execution_map.start];
+                        (node.row as usize + 2, node.left as usize + 1)
+                    } else {
+                        default_position
+                    };
                 undefined_default_diagnostic(
                     error,
                     execution_map,
-                    parameter
-                        .default_position
-                        .expect("default values have a source position"),
+                    diagnostic_position,
                     path,
                     globals,
                     no_source_context,
@@ -9011,6 +9202,14 @@ fn execute_function(
                             no_source_context,
                         )
                     })?;
+                    if depth >= MAX_FUNCTION_CALL_DEPTH {
+                        return Err(function_call_depth_diagnostic(
+                            execution_map,
+                            node,
+                            path,
+                            no_source_context,
+                        ));
+                    }
                     execute_function(
                         program,
                         function_name,
@@ -9059,6 +9258,14 @@ fn execute_function(
                             no_source_context,
                         )
                     })?;
+                    if depth >= MAX_FUNCTION_CALL_DEPTH {
+                        return Err(function_call_depth_diagnostic(
+                            execution_map,
+                            node,
+                            path,
+                            no_source_context,
+                        ));
+                    }
                     let value = execute_function(
                         program,
                         function_name,
@@ -9114,6 +9321,14 @@ fn execute_function(
                             no_source_context,
                         )
                     })?;
+                    if depth >= MAX_FUNCTION_CALL_DEPTH {
+                        return Err(function_call_depth_diagnostic(
+                            execution_map,
+                            node,
+                            path,
+                            no_source_context,
+                        ));
+                    }
                     let value = execute_function(
                         program,
                         function_name,
@@ -10793,7 +11008,7 @@ function flag(value) returns\n\
         else {
             panic!("invalid function arguments in a condition should fail compilation");
         };
-        assert!(format!("{error:?}").contains("expects 1 argument(s), got 0"));
+        assert!(format!("{error:?}").contains("function flag expects 1 arguments; got 0"));
 
         let numeric_result = "[☕ = 0]\n\
 function numeric() returns\n\
@@ -13056,8 +13271,11 @@ function pair(a = web base, b = a + 1 + (2 + 3)) returns\n\
         assert_eq!(output, b"21\n42\n26\n26\n12\n46\n");
 
         for (call, expected) in [
-            ("add()", "expects 1 to 2 argument(s), got 0"),
-            ("add(20, 21, 22)", "expects 1 to 2 argument(s), got 3"),
+            ("add()", "function add expects 1 to 2 arguments; got 0"),
+            (
+                "add(20, 21, 22)",
+                "function add expects 1 to 2 arguments; got 3",
+            ),
         ] {
             let source = format!(
                 "[☕ = 0]\nfunction add(n, amount = 1) returns\n\
@@ -13085,7 +13303,7 @@ function pair(a = web base, b = a + 1 + (2 + 3)) returns\n\
                 .is_err()
         );
         assert!(
-            super::parse_function_declaration("function bad(amount = shared) returns", 2).is_err()
+            super::parse_function_declaration("function good(amount = shared) returns", 2).is_ok()
         );
         assert!(
             super::parse_function_declaration("function bad(amount = (1 + 2) returns", 2).is_err()
@@ -13247,6 +13465,20 @@ function read(value = web missing) returns\n\
     }
 
     #[test]
+    fn experimental_default_unqualified_shared_values_ignore_caller_and_local_scopes() {
+        let source = include_str!(
+            "../../compat-tests/experimental-functions-v05-default-scope-isolation/program.dso"
+        );
+        let program = super::compile_with_options(source, &mut Vec::new(), None, true).unwrap();
+        let mut output = Vec::new();
+        assert_eq!(
+            super::execute_with_camera(&program, &mut output, None, Path::new("<source>"), false),
+            Ok(0)
+        );
+        assert_eq!(output, b"4\n77\n3\n4\n");
+    }
+
+    #[test]
     fn experimental_numeric_function_recursion_uses_the_python_depth_limit() {
         std::thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
@@ -13265,6 +13497,8 @@ function recur(n) returns\n\
                     false,
                 )
                 .unwrap_err();
+                assert_eq!(error.0, 1);
+                assert!(error.1.contains(":3:18: error:"));
                 assert!(error.1.contains("function call depth exceeds 256"));
             })
             .unwrap()

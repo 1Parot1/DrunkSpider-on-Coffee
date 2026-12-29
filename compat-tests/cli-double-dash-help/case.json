@@ -1,0 +1,20 @@
+{
+  "id": "cli-double-dash-help",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--",
+    "--help",
+    "extra-one"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": ["unrecognized arguments: --help extra-one"],
+      "not_contains": ["show this help"]
+    }
+  }
+}

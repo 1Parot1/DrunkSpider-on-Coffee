@@ -1,0 +1,14 @@
+{
+  "id": "experimental-functions-v05-stdin-newline-crlf",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-shared-across-functions/program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": "stdin.bin",
+  "expected": {
+    "exit_code": 0,
+    "stdout": "../experimental-functions-v05-input-file-shared-across-functions/expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

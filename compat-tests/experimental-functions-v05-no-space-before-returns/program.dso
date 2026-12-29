@@ -1,0 +1,4 @@
+[☕ = 0]
+function actual()returns
+[function start]→[return 15]
+[start]→[chirp(actual())]→[end]

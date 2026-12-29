@@ -1,0 +1,23 @@
+{
+  "id": "cli-extra-before-unknown-option",
+  "command": ["run"],
+  "source": "../cli-double-dash-source/--help",
+  "args": [
+    "extra-one",
+    "extra-two",
+    "--unknown",
+    "value"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": [
+        "unrecognized arguments: extra-one extra-two --unknown value"
+      ],
+      "not_contains": ["show this help"]
+    }
+  }
+}

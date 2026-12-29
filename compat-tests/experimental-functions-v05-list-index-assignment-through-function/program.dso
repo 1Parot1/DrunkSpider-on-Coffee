@@ -1,0 +1,4 @@
+[☕ = 0]
+function setSecond(items) returns
+[function start]→[items[1] = "changed"]→[return items]
+[start]→[items = ["a", "b", "c"]]→[updated = setSecond(items)]→[chirp(items)]→[chirp(updated)]→[end]

@@ -1,0 +1,5 @@
+[☕ = 0]
+// function-like comment does not declare a function
+  function actual() returns
+[function start]→[return 15]
+[start]→[chirp(actual())]→[end]

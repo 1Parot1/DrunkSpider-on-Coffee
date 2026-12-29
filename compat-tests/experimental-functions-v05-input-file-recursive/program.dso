@@ -1,0 +1,12 @@
+[☕ = 0]
+
+function read_all() returns
+                                          [function start]
+                                          ↓
+[return read_all()]←[chirp(food)]←[input]─[eat fly as food]
+                                          │
+                                          [done]
+                                          ↓
+                                          [return "done"]
+
+[start]→[answer = read_all()]→[chirp(answer)]→[end]

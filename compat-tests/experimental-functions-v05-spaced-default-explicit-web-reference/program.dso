@@ -1,0 +1,4 @@
+[☕ = 0]
+function choose(value   =   web value   ,   later   =   web later) returns
+[function start]→[return value + later]
+[start]→[web value = 8]→[web later = 9]→[chirp(choose())]→[end]

@@ -1,0 +1,4 @@
+[☕ = 0]
+function combine(left = 5   ,   right = 7) returns
+[function start]→[return left + right]
+[start]→[chirp(combine())]→[end]

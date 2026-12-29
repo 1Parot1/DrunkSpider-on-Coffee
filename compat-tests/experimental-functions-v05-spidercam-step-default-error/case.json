@@ -1,0 +1,21 @@
+{
+  "id": "experimental-functions-v05-spidercam-step-default-error",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-builtin-default-argument-error-stops-later/program.dso",
+  "args": ["--experimental-functions", "--spidercam-step"],
+  "stdin": "controls.txt",
+  "expected": {
+    "exit_code": 1,
+    "stdout": "../experimental-functions-v05-builtin-default-argument-error-stops-later/expected.stdout",
+    "stderr": {
+      "mode": "contains",
+      "items": [
+        "[SpiderCam step=8 before line=5 offset=1 caffeine=0]",
+        "[SpiderCam step=9 before line=5 offset=18 caffeine=0]",
+        "function: fail",
+        "variables: {queue=[\"x\", \"b\"]}",
+        ":5:18: error: toUpper requires a string"
+      ]
+    }
+  }
+}

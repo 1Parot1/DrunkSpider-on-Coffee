@@ -1,0 +1,4 @@
+[☕ = 0]
+function value() returns
+[function start]→[return]
+[start]→[answer = value()]→[chirp(answer)]→[end]

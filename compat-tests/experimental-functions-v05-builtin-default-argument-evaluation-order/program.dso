@@ -1,0 +1,6 @@
+[☕ = 0]
+function take() returns
+[function start]→[return pop(queue)]
+function display(value = replace(take(), take(), take())) returns
+[function start]→[return value]
+[start]→[web queue = ["x", "b", "abc"]]→[chirp(display())]→[chirp(queue)]→[end]

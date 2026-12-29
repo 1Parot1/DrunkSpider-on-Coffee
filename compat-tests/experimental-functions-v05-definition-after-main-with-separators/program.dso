@@ -1,0 +1,6 @@
+[☕ = 0]
+[start]→[chirp(later())]→[end]
+
+// a separator does not reopen the declaration section
+function later() returns
+[function start]→[return 42]

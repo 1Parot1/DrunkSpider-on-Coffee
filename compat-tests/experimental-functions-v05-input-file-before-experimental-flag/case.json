@@ -1,0 +1,18 @@
+{
+  "id": "experimental-functions-v05-input-file-before-experimental-flag",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--input-file",
+    "../experimental-functions-v05-input-file-function/input.txt",
+    "--experimental-functions"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "../experimental-functions-v05-input-file-function/expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "id": "experimental-functions-v05-map-predicate-default-void-no-source-context",
+  "command": ["map"],
+  "source": "../experimental-functions-v05-check-predicate-default-void-function/program.dso",
+  "args": ["--experimental-functions", "--no-source-context"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "experimental-function-error",
+          "line": 4,
+          "column": 25
+        }
+      ],
+      "contains": ["function logWord does not return a value"],
+      "not_contains": ["  4 | ", ">>", "source context omitted"]
+    }
+  }
+}

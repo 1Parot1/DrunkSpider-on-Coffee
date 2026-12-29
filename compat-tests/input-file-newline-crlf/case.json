@@ -1,0 +1,18 @@
+{
+  "id": "input-file-newline-crlf",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-shared-across-functions/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file",
+    "crlf.txt"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": "../experimental-functions-v05-input-file-shared-across-functions/expected.stdout",
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

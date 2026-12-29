@@ -1,0 +1,25 @@
+{
+  "id": "input-file-help-precedence",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file",
+    "--help"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": {
+      "mode": "contains",
+      "items": [
+        "run",
+        "--input-file",
+        "show this help"
+      ]
+    },
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

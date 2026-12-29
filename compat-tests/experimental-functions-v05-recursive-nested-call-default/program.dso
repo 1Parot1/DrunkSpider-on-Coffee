@@ -1,0 +1,10 @@
+[☕ = 0]
+function advance(n) returns
+[function start]→[web calls = calls + 1]→[return n + calls]
+function ascend(n, marker = advance(n)) returns
+[function start]→[if(n < 2)]─[true]→[chirp(marker)]→[chirp(calls)]→[next = n + 1]→[return ascend(next)]
+                 │
+                 [false]
+                 ↓
+                 [chirp(marker)]→[chirp(calls)]→[return marker]
+[start]→[web calls = 0]→[answer = ascend(0)]→[chirp(answer)]→[end]

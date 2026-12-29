@@ -1,0 +1,23 @@
+{
+  "id": "experimental-functions-v05-default-error-boundary",
+  "command": ["run"],
+  "source": "program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 1,
+    "stdout": "expected.stdout",
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "experimental-function-error",
+          "line": 2,
+          "column": 28
+        }
+      ],
+      "contains": ["toUpper requires a string"]
+    }
+  }
+}

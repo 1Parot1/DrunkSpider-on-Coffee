@@ -1,0 +1,4 @@
+[☕ = 0]
+function count(values = [1, 2]) returns
+[function start]→[return length(values)]
+[start]→[chirp(count())]→[end]

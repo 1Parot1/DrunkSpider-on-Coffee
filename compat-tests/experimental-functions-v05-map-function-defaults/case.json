@@ -1,0 +1,21 @@
+{
+  "id": "experimental-functions-v05-map-function-defaults",
+  "command": ["map"],
+  "source": "program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": {
+      "mode": "contains",
+      "items": [
+        "Function [raw] \"echo\" (source code-point columns):",
+        "  #1 [function start] (3:1) from: (entry) | next: #2",
+        "  #2 [return value] (3:18) from: #1 | next: (exit)"
+      ]
+    },
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

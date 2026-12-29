@@ -1,0 +1,4 @@
+[☕ = 0]
+function read(value = web missing) returns
+[function start]→[chirp("body started")]→[return value]
+[start]→[chirp("before")]→[answer = read()]→[chirp("after")]→[end]

@@ -1,0 +1,6 @@
+[☕ = 0]
+function bump(value) returns
+[function start]→[web calls = calls + 1]→[return value]
+function combine(first   =   bump(1)   ,   second   =   bump(2)) returns
+[function start]→[return first + second]
+[start]→[web calls = 0]→[answer = combine(5)]→[chirp(answer)]→[chirp(calls)]→[end]

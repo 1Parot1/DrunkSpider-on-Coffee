@@ -1,0 +1,16 @@
+{
+  "id": "cli-missing-source-before-unknown-option",
+  "command": ["run"],
+  "source": null,
+  "args": ["-source"],
+  "stdin": null,
+  "expected": {
+    "exit_code": 2,
+    "stdout": null,
+    "stderr": {
+      "mode": "contains",
+      "items": ["usage:"],
+      "not_contains": ["unrecognized arguments:"]
+    }
+  }
+}

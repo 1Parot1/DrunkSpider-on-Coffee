@@ -1,0 +1,4 @@
+[☕ = 0]
+function   report(   value   )
+[function start]→[chirp(value)]→[return]
+[start]→[report(42)]→[chirp("after")]→[end]

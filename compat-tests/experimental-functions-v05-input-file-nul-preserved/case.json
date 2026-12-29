@@ -1,0 +1,21 @@
+{
+  "id": "experimental-functions-v05-input-file-nul-preserved",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": [
+    "--experimental-functions",
+    "--input-file",
+    "../experimental-functions-v05-stdin-nul-preserved/stdin.bin"
+  ],
+  "stdin": null,
+  "expected": {
+    "exit_code": 0,
+    "stdout": {
+      "mode": "contains",
+      "items": ["before\u0000after\n", "1\n"]
+    },
+    "stderr": {
+      "mode": "empty"
+    }
+  }
+}

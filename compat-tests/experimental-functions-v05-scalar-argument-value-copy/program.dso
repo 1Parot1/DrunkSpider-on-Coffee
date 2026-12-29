@@ -1,0 +1,4 @@
+[☕ = 0]
+function increment(value) returns
+[function start]→[value = value + 1]→[return value]
+[start]→[web counter = 10]→[answer = increment(counter)]→[chirp(answer)]→[chirp(web counter)]→[end]

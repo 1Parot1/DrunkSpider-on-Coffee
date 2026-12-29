@@ -1,0 +1,4 @@
+[☕ = 0]
+function echo(value) returns
+[function start]→[return value]
+[start]→[chirp(echo())]→[end]

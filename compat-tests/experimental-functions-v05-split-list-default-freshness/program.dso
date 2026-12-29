@@ -1,0 +1,4 @@
+[☕ = 0]
+function append(items = split("a,b", ",")) returns
+[function start]→[push(items, "callee")]→[return items]
+[start]→[first = append()]→[second = append()]→[push(first, "caller")]→[chirp(first)]→[chirp(second)]→[end]

@@ -361,7 +361,7 @@ fn python_and_rust_unshift_parity() {
 
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "optional Linux SIGINT comparison; requires Python and the kill utility"]
+#[ignore = "optional Linux regression for the documented SIGINT difference; requires Python and kill"]
 fn python_and_rust_sigint_during_spidercam_step() {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::process::ExitStatusExt;
@@ -1297,7 +1297,7 @@ fn python_maximum_caffeine_loop_parity() {
 }
 
 #[test]
-#[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
+#[ignore = "optional regression for documented output-encoding difference; requires Python"]
 fn python_stdout_encoding_failure_and_utf8_output() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let prototype = root.join("../drunkspider-prototype/drunkspider.py");
@@ -1770,7 +1770,7 @@ fn python_large_unicode_map_parity() {
 
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "optional Linux output-failure comparison; requires Python and /dev/full"]
+#[ignore = "optional regression for documented /dev/full output-failure difference; requires Python"]
 fn python_and_rust_full_device_reports_output_failure() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let path = root.join("../compat-tests/materials/hello.dso");
@@ -2132,7 +2132,7 @@ fn python_spidercam_control_input_parity() {
 
 #[test]
 #[ignore = "optional Python comparison; set DRUNKSPIDER_PYTHON if python3 is not the desired interpreter"]
-fn python_invalid_spidercam_input_may_be_read_ahead() {
+fn python_and_rust_defer_invalid_spidercam_control_until_needed() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let prototype = root.join("../drunkspider-prototype/drunkspider.py");
     let python = std::env::var_os("DRUNKSPIDER_PYTHON").unwrap_or_else(|| "python3".into());
@@ -2170,8 +2170,8 @@ fn python_invalid_spidercam_input_may_be_read_ahead() {
         .expect("cannot run Rust");
     assert_eq!(python_result.status.code(), Some(1));
     assert_eq!(rust_result.status.code(), Some(1));
-    assert!(python_result.stdout.is_empty());
-    assert_eq!(rust_result.stdout, b"before\n");
+    assert_eq!(python_result.stdout, b"before\n");
+    assert_eq!(rust_result.stdout, python_result.stdout);
     let python_stderr = String::from_utf8(python_result.stderr).expect("invalid Python stderr");
     let rust_stderr = String::from_utf8(rust_result.stderr).expect("invalid Rust stderr");
     for stderr in [&python_stderr, &rust_stderr] {
@@ -2182,7 +2182,7 @@ fn python_invalid_spidercam_input_may_be_read_ahead() {
         python_stderr
             .matches("[SpiderCam] Enter: next box; q: stop\n")
             .count(),
-        1
+        3
     );
     assert_eq!(
         rust_stderr

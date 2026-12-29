@@ -1,0 +1,4 @@
+[["seed", "default-tag"], "tail"]
+1
+[["seed", "default-tag", "explicit-tag"], "tail"]
+[["seed", "default-tag", "explicit-tag"], "tail"]

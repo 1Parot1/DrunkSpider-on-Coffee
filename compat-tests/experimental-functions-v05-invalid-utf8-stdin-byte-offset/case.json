@@ -1,0 +1,23 @@
+{
+  "id": "experimental-functions-v05-invalid-utf8-stdin-byte-offset",
+  "command": ["run"],
+  "source": "../experimental-functions-v05-input-file-function/program.dso",
+  "args": ["--experimental-functions"],
+  "stdin": "../input-file-invalid-utf8-byte-offset/input.bin",
+  "expected": {
+    "exit_code": 1,
+    "stdout": null,
+    "stderr": {
+      "mode": "diagnostics",
+      "items": [
+        {
+          "severity": "error",
+          "kind": "experimental-input-error",
+          "line": 6,
+          "column": 34
+        }
+      ],
+      "contains": ["input failed: input is not valid UTF-8 at byte 6"]
+    }
+  }
+}

@@ -1,0 +1,12 @@
+[☕ = 0]
+
+// declarations may follow leading comments and blanks
+function first() returns
+[function start]→[return 40]
+
+// declarations may be separated from each other and from the main map
+function second() returns
+[function start]→[return 2]
+
+// the main map starts after declarations
+[start]→[chirp(second())]→[end]

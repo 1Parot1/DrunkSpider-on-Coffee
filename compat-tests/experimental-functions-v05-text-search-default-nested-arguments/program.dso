@@ -1,0 +1,16 @@
+[☕ = 0]
+function fullText() returns
+[function start]→[return "iced coffee"]
+function prefix() returns
+[function start]→[return "iced"]
+function suffix() returns
+[function start]→[return "coffee"]
+function startCheck(value = startsWith(fullText(), prefix())) returns
+[function start]→[return value]
+function endCheck(value = endsWith(fullText(), suffix())) returns
+[function start]→[return value]
+function firstMatch(value = findText(fullText(), suffix())) returns
+[function start]→[return value]
+function lastMatch(value = findTextLast("coffee iced coffee", suffix())) returns
+[function start]→[return value]
+[start]→[chirp(startCheck())]→[chirp(endCheck())]→[chirp(firstMatch())]→[chirp(lastMatch())]→[end]

@@ -1,0 +1,4 @@
+[☕ = 0]
+function uppercase(value = toUpper(true)) returns
+[function start]→[return value]
+[start]→[answer = uppercase("provided")]→[chirp(answer)]→[end]

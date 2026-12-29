@@ -1,0 +1,4 @@
+[☕ = 0]
+function append(items = [["base"], "tail"]) returns
+[function start]→[push(items[0], "callee")]→[return items]
+[start]→[first = append()]→[second = append()]→[push(first[0], "caller")]→[chirp(first)]→[chirp(second)]→[end]

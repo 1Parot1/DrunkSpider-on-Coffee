@@ -1,0 +1,6 @@
+[☕ = 0]
+function word() returns
+[function start]→[return "coffee"]
+function flag(value = containsText("iced coffee", word())) returns
+[function start]→[return value]
+[start]→[chirp(flag())]→[end]

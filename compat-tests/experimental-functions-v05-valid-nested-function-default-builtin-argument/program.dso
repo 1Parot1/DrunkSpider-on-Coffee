@@ -1,0 +1,6 @@
+[☕ = 0]
+function bump(value) returns
+[function start]→[return value + 1]
+function display(value = toString(bump(2))) returns
+[function start]→[return value]
+[start]→[chirp(display())]→[end]
